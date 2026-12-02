@@ -6,6 +6,33 @@
 
 - **Native index engine (`"engine": "rust"`)**: a Rust module (`native/kirograph-rust`, napi-rs) takes over extraction and the writing of the graph. It parses with tree-sitter on every core and writes with native SQLite; references are resolved by the same TypeScript resolver as with the default engine. The graph is the same row for row: the same grammar sources as the WASM files, parsed as UTF-16 like web-tree-sitter; languages without a native extractor are extracted in TypeScript and handed over in file order. The module ships prebuilt as optional npm packages for macOS (arm64, x64), Linux glibc (x64, arm64) and Windows (x64), so no Rust toolchain is needed; `kirograph install` asks for the engine, and without the module KiroGraph falls back to `node` with a warning. `KIROGRAPH_ENGINE` overrides the setting for one run.
 
+## [1.6.4] - 2026-11-24: the Kiro agent file follows the enabled features
+
+### Fixed
+
+- **The Kiro agent listed tools the server does not expose**: `.kiro/agents/kirograph.json` allowed every KiroGraph tool, including those of features that are off, and its description did not mention code health or complexity. Its tool list now comes from the same enabled features as the MCP server, and its description names them ([#124](https://github.com/davide-desio-eleva/kirograph/issues/124)).
+- **`kirograph caveman` dropped the agent's optional entries**: rewriting the agent without flags removed the architecture, security and patterns entries. It now uses the features of the last install, saved in `.kirograph/install-state.json`.
+
+## [1.6.3] - 2026-11-24: installer modes Default and Light
+
+### Changed
+
+- **The first installer choice is Default**: it enables the Developer profile (code health, navigation, complexity, call-site tracking), so the MCP server exposes the health and complexity tools without choosing a profile.
+- **Core is now Light**: "Core only" is renamed Light, and says it enables only the three core tools (search, context, node). The install mode value `core` is now `light`.
+
+## [1.6.2] - 2026-11-24: Kiro starts the MCP server when opened from the Dock or Finder
+
+Kiro started outside a terminal could not connect to KiroGraph: the generated `.kiro/settings/mcp.json` ran `kirograph` by its bare name, which a GUI-launched app finds only on the PATH of a shell profile, and not when the binary lives in a version manager or Homebrew directory.
+
+### Upgrading
+
+- **Run `kirograph init` again** (or `kirograph doctor --fix`) in each project using Kiro: the entry in `.kiro/settings/mcp.json` is rewritten with the absolute Node binary and the absolute KiroGraph entry script. An absolute path goes stale after a Node version switch or a reinstall; `kirograph doctor` reports it.
+
+### Fixed
+
+- **Kiro cannot start the MCP server**: the installer writes the Node binary and the entry script as absolute paths instead of the bare `kirograph` command ([#121](https://github.com/davide-desio-eleva/kirograph/issues/121)). Other installer targets still write the bare command.
+- **`kirograph doctor` did not see a bare or stale Kiro MCP launch**: it checks that `kirograph` is on the shell PATH, which says nothing about a Kiro started from the Dock. It now reports a bare command as a warning and a launch path that no longer exists as a failure, and `--fix` rewrites both.
+
 ## [1.6.1] - 2026-11-19: calls on receivers whose type the code does not write down, and fixes to 1.6.0
 
 Compared with 1.6.0, in a sample of 50 random call edges checked against the code (django, fastify, nest, commons-lang, OpenZeppelin, 10 each, as for 1.6.0) 50 are right (49 in 1.6.0); so are 50 of 50 drawn from the edges 1.6.1 adds, and 20 of 20 of those typed by a parameter's callers. Call edges, 1.6.0 → 1.6.1: django 180,265 → 183,622, fastify 7,077 → 6,569, nest 23,190 → 23,411, commons-lang 53,033 → 53,425, OpenZeppelin 8,452 → 9,252, Slim 2,822 → 3,010, sinatra 2,138 → 2,214. A removed edge was wrong, or reaches another target now: a class's call reached the first method of the name in its file, not its own override; `done()` reached a `done` variable of another file; `article_set.all()` reached `QuerySet.all`; fastify's `reply.send()` reached a `send` nested in another function. A full index takes about 9% longer (django 28.4 s → 31.0 s).

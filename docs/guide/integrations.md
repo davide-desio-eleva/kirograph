@@ -6,14 +6,14 @@
 
 ### MCP Server (`.kiro/settings/mcp.json`)
 
-Registers the KiroGraph MCP server with all tools auto-approved. Used by both the IDE and the CLI agent:
+Registers the KiroGraph MCP server with all tools auto-approved. Used by both the IDE and the CLI agent. The installer writes the absolute path of the Node binary and of the KiroGraph entry script, so the server starts when Kiro is opened from the Dock or Finder, where the shell PATH is not available. `kirograph doctor` reports a bare or stale command and `kirograph doctor --fix` rewrites it:
 
 ```json
 {
   "mcpServers": {
     "kirograph": {
-      "command": "kirograph",
-      "args": ["serve", "--mcp"],
+      "command": "/usr/local/bin/node",
+      "args": ["/path/to/kirograph/dist/bin/kirograph.js", "serve", "--mcp", "--path", "/path/to/project"],
       "autoApprove": [
         "kirograph_search", "kirograph_context", "kirograph_callers",
         "kirograph_callees", "kirograph_impact", "kirograph_node",
@@ -66,6 +66,8 @@ A custom agent for Kiro CLI with session-boundary sync hooks:
 | `agentSpawn` | `kirograph sync-if-dirty --quiet --background` (catches edits made between sessions) |
 | `userPromptSubmit` | `kirograph sync-if-dirty --quiet --background` (keeps graph fresh within a session) |
 | `stop` | `kirograph sync-if-dirty --quiet --background` (deferred flush, mirrors IDE `agentStop`) |
+
+`allowedTools` lists the KiroGraph tools of the features that are on, the same ones the MCP entry auto-approves, and the description names the optional capabilities (architecture, code health and complexity, security, patterns) that are enabled.
 
 Use it with:
 

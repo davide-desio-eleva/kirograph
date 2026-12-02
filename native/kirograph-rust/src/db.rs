@@ -160,7 +160,7 @@ pub fn detach_incoming_edges(conn: &Connection, path: &str) -> Result<(), String
          FROM edges e
          JOIN nodes t ON t.id = e.target
          JOIN nodes s ON s.id = e.source
-         WHERE t.file_path = ?1 AND s.file_path <> ?1
+         WHERE e.target IN (SELECT id FROM nodes WHERE file_path = ?1) AND s.file_path <> ?1
            AND e.kind IN ('calls', 'imports', 'extends', 'implements', 'references')
            AND e.confidence = 'extracted'
          ORDER BY e.id",
