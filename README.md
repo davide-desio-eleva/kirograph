@@ -24,7 +24,7 @@ The result is fewer tool calls, less context used, and faster responses on compl
 |---------|-------------|
 | <h4>Graph & Analysis (KiroGraph-Core)</h4> | |
 | 🕸️ **Semantic Graph** | tree-sitter AST parsing across 43 languages, each grammar built from a pinned source — functions, classes, call edges resolved to the function they call, imports, type hierarchies, all in SQLite. Infrastructure too: Terraform resources, modules, variables and remote states; Helm values and templates; Kubernetes objects; GitHub Actions jobs; shell scripts and JSON configuration |
-| 🦀 **Native Index Engine (opt-in)** | `"engine": "rust"`: parsing and writing in Rust on every core, faster on large repositories; reference resolution is the same TypeScript resolver as the default engine. Same graph as the default engine, row for row. Prebuilt for macOS, Linux and Windows, nothing to build. See [Index Engine](docs/guide/configuration.md#index-engine). |
+| 🦀 **Native Index Engine (opt-in)** | `"engine": "rust"`: parsing and writing in Rust on every core; its speed against the default engine is being measured on a fixed set of projects; reference resolution is the same TypeScript resolver as the default engine. Same graph as the default engine, row for row. Prebuilt for macOS, Linux and Windows, nothing to build. See [Index Engine](docs/guide/configuration.md#index-engine). |
 | 🎯 **Context Building** | One tool call returns entry points, related symbols, and code snippets for any task description |
 | 💥 **Impact Analysis** | Blast-radius traversal before making changes — know what breaks at any depth |
 | 🧬 **Type Hierarchy** | Traverse inheritance chains — base types, derived types, implementations |

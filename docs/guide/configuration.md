@@ -146,16 +146,12 @@ cd native/kirograph-rust && npm install && npm run build   # requires https://ru
 
 Native languages: TypeScript, TSX, JavaScript, JSX, Python, Go, Rust, Java, C, C++, C#, PHP, Ruby, Kotlin, Scala, Dart, Lua, Elixir, OCaml, Solidity, Vue, CSS, HTML, Objective-C, Zig.
 
-**When it helps.** On small projects the difference is a fraction of a second. On large ones a full index is several times faster (Apple M-series, first index, `kirograph index --timings` shows the phases):
+**Speed.** The native engine is opt-in and its speed is not yet measured on a fixed set of projects; those benchmarks are in progress. What has been measured so far, on one 2,023-file project with many languages (`kirograph index --force --timings`, Apple M-series, moderate load):
 
-| Project | Files | node | rust |
-|---------|------:|-----:|-----:|
-| django (Python) | 3,500 | 42.3 s | 10.7 s |
-| laravel/framework (PHP) | 3,307 | 10.2 s | 3.6 s |
-| a TypeScript/React monorepo | 3,308 | 10.1 s | 4.7 s |
-| a folder of 8 repositories (TS, PHP, Lua, C#, Go, Terraform, Helm) | 10,781 | 46 s | 11 s |
+- a full index takes about the same time with both engines (9 to 11 s);
+- the write phase is faster with `rust`, the extraction phase slower, because most files of that project are in languages the native engine does not extract and are handed over from TypeScript.
 
-On the folder of 8 repositories, a sync after editing 200 files takes 3.5 s instead of 7.9 s; a sync with nothing changed takes the same 0.65 s with both engines. Times vary with the load on the machine, more with the `node` engine.
+Use `node` (the default) unless a measurement on your own project shows the native engine is faster.
 
 Embedding generation is not affected: both engines run the same ONNX model.
 
