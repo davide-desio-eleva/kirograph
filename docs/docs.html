@@ -1688,6 +1688,7 @@ kirograph docs reembed                      # re-embed with current model</code>
         </tbody>
       </table>
     </div>
+    <p>For Java, Kotlin and Scala, the entry points are the public members; a dependency used only from non-public code is <code>under_investigation</code> (reason <code>non_public_use</code>). Jars come from the local Maven or Gradle cache, or are downloaded once from Maven Central when a project has JVM imports (<code>KIROGRAPH_NO_JAR_FETCH=1</code> disables it). Scala implicit conversions are matched by member name, which can over-link.</p>
 
     <h3>CLI commands</h3>
     <div class="table-wrap">

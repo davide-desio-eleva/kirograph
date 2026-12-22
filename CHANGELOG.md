@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.6.5] - 2026-12-22: CISA KEV status, and reachability for Maven, Gradle, Kotlin and Scala
+
 ### Added
 
 - **CISA KEV status** ([#126](https://github.com/davide-desio-eleva/kirograph/issues/126)): vulnerabilities listed in the CISA Known Exploited Vulnerabilities catalog are shown with the date CISA added them, in `kirograph vulns` (tag `[KEV]`, filter `--kev`), in the MCP vulnerability listing, in the security context warnings (`[KEV since <date>]`, listed first), and in the HTML security export (Overview count, KEV filter, badges).

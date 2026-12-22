@@ -932,7 +932,7 @@ to be exploited), checks license compliance, and monitors dependency staleness.
 - \`affected\` — a call path exists from an entry point to the vulnerable code. Act on this.
 - \`not_affected\` — no reachable path found, no unresolved imports. Strong signal: likely safe.
 - \`under_investigation\` — traversal hit unresolved symbols (dynamic dispatch, reflection). Treat with caution.
-- \`under_investigation\` with reason \`non_public_use\` (Java) — the dependency is used, but only from non-public code, which frameworks may call by reflection. Check before dismissing it.
+- \`under_investigation\` with reason \`non_public_use\` (Java, Kotlin, Scala) — the dependency is used, but only from non-public code, which frameworks may call by reflection. Check before dismissing it.
 
 **KEV** (shown as \`[KEV]\` by \`kirograph_vulns\`): the CVE is listed in CISA's Known Exploited Vulnerabilities catalog, so it is exploited in the wild. Patch it first, whatever its EPSS or CVSS.
 
