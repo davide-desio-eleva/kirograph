@@ -252,6 +252,133 @@ export function jvmImportLocalNames(name: string): string[] {
  * The packages of the classes in a jar listing (`unzip -Z1` output): `org/apache/catalina/startup/Tomcat.class`
  * is in `org.apache.catalina.startup`. Resources and META-INF are not code, so they are skipped.
  */
+/** A dependency's jar and the classes it lists. */
+interface JarInfo {
+  jar: string;
+  classes: Set<string>;
+}
+
+/** The classes of a jar, or null when it cannot be read. */
+function jarClassesOf(jar: string): Set<string> | null {
+  try {
+    const listing = execFileSync('unzip', ['-Z1', jar], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+    const classes = jarClassesFromListing(listing.split('\n'));
+    return classes.size > 0 ? classes : null;
+  } catch {
+    return null;
+  }
+}
+
+const SAFE_COORDINATE = /^[A-Za-z0-9_.-]+$/;
+const SAFE_VERSION = /^[A-Za-z0-9_.+-]+$/;
+
+/** The Maven Central URL of an artifact's jar, or null when a coordinate is not a plain name. */
+export function mavenCentralJarUrl(groupId: string, artifactId: string, version: string): string | null {
+  if (!SAFE_COORDINATE.test(groupId) || !SAFE_COORDINATE.test(artifactId) || !SAFE_VERSION.test(version)) return null;
+  return `https://repo1.maven.org/maven2/${groupId.split('.').join('/')}/${artifactId}/${version}/${artifactId}-${version}.jar`;
+}
+
+/**
+ * Downloads an artifact's jar from Maven Central into ~/.kirograph/jars (Maven's layout), once. A 404
+ * (a pom-only artifact) is remembered, so it is not asked again. Set KIROGRAPH_NO_JAR_FETCH to disable it.
+ */
+export function downloadMavenJar(groupId: string, artifactId: string, version: string): string | null {
+  if (process.env.KIROGRAPH_NO_JAR_FETCH) return null;
+  const url = mavenCentralJarUrl(groupId, artifactId, version);
+  if (!url) return null;
+  const dir = path.join(os.homedir(), '.kirograph', 'jars', ...groupId.split('.'), artifactId, version);
+  const file = path.join(dir, `${artifactId}-${version}.jar`);
+  if (fs.existsSync(file)) return file;
+  if (fs.existsSync(file + '.absent')) return null;
+  const part = file + '.part';
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    execFileSync('curl', ['-fsSL', '--max-time', '60', '-o', part, url], { stdio: 'ignore' });
+    fs.renameSync(part, file);
+    return file;
+  } catch (err: any) {
+    fs.rmSync(part, { force: true });
+    if (err?.status === 22) fs.writeFileSync(file + '.absent', '');
+    return null;
+  }
+}
+
+/**
+ * The public method names of a class file (its constant pool, then its methods). Kotlin's top-level
+ * functions and Scala's package-object defs are methods of the facade classes read here.
+ */
+export function classMethodNames(bytes: Buffer): Set<string> {
+  const names = new Set<string>();
+  if (bytes.length < 10 || bytes.readUInt32BE(0) !== 0xcafebabe) return names;
+  const count = bytes.readUInt16BE(8);
+  const utf8 = new Map<number, string>();
+  let p = 10;
+  for (let idx = 1; idx < count; idx++) {
+    const tag = bytes[p];
+    p += 1;
+    switch (tag) {
+      case 1: {
+        const len = bytes.readUInt16BE(p);
+        utf8.set(idx, bytes.toString('utf8', p + 2, p + 2 + len));
+        p += 2 + len;
+        break;
+      }
+      case 3: case 4: p += 4; break;
+      case 5: case 6: p += 8; idx++; break;
+      case 7: case 8: case 16: case 19: case 20: p += 2; break;
+      case 15: p += 3; break;
+      case 9: case 10: case 11: case 12: case 17: case 18: p += 4; break;
+      default: return names; // an unknown constant: not a class file this reads
+    }
+  }
+  p += 6; // access flags, this class, super class
+  p += 2 + 2 * bytes.readUInt16BE(p); // interfaces
+  const fields = bytes.readUInt16BE(p);
+  p += 2;
+  for (let f = 0; f < fields; f++) {
+    p += 6;
+    p = skipAttributes(bytes, p);
+  }
+  const methods = bytes.readUInt16BE(p);
+  p += 2;
+  for (let m = 0; m < methods; m++) {
+    const access = bytes.readUInt16BE(p);
+    const name = utf8.get(bytes.readUInt16BE(p + 2));
+    p += 6;
+    p = skipAttributes(bytes, p);
+    if (name && !name.startsWith('<') && (access & 0x0001) !== 0) names.add(name);
+  }
+  return names;
+}
+
+function skipAttributes(bytes: Buffer, p: number): number {
+  const count = bytes.readUInt16BE(p);
+  p += 2;
+  for (let a = 0; a < count; a++) p += 6 + bytes.readUInt32BE(p + 2);
+  return p;
+}
+
+/**
+ * The top-level names of a package: the public methods of its Kotlin facade classes (`XKt`) and of its
+ * Scala package object (`package`, `package$`). A class file that cannot be read adds nothing.
+ */
+export function facadeMemberNames(info: JarInfo, pkg: string): Set<string> {
+  const names = new Set<string>();
+  for (const c of info.classes) {
+    const dot = c.lastIndexOf('.');
+    if (dot <= 0 || c.slice(0, dot) !== pkg) continue;
+    const simple = c.slice(dot + 1);
+    if (!(simple.endsWith('Kt') || simple === 'package' || simple === 'package$')) continue;
+    try {
+      const bytes = execFileSync('unzip', ['-p', info.jar, c.split('.').join('/') + '.class'], { maxBuffer: 64 * 1024 * 1024 });
+      for (const n of classMethodNames(bytes)) names.add(n);
+    } catch {
+      // unreadable: no names from this class
+    }
+  }
+  return names;
+}
+
 /** Languages whose import nodes name packages and classes (Java, Kotlin, Scala). */
 const JVM_IMPORT_LANGUAGES = new Set(['java', 'kotlin', 'scala']);
 
@@ -373,19 +500,6 @@ export class DependencyGraphIntegrator {
       return { importsEdgesCreated, referencesEdgesCreated };
     }
 
-    // Maven: the packages each jar provides, when the jar is in the local repository
-    const mavenClasses = new Map<string, Set<string>>();
-    for (const row of depRows) {
-      if (row.ecosystem !== 'maven' && row.ecosystem !== 'gradle') continue;
-      // The locked version; a Gradle dependency without a lockfile has only its declared version, when exact
-      const version = row.resolved_version ?? (/^\d+(\.\d+)+([-.][\w.]+)?$/.test(row.declared_constraint ?? '') ? row.declared_constraint : null);
-      const colon = row.package_name.indexOf(':');
-      if (!version || colon <= 0) continue;
-      const classes = mavenJarClasses(row.package_name.slice(0, colon), row.package_name.slice(colon + 1), version);
-      if (classes) mavenClasses.set(row.node_id, classes);
-    }
-    const mavenPackages = new Map<string, Set<string>>();
-    for (const [depId, classes] of mavenClasses) mavenPackages.set(depId, packagesOfClasses(classes));
 
     // Edges into dependency nodes are rebuilt on every run. Without this, each re-index
     // stacks another copy of the same imports/references edges. (Extractor edges point at
@@ -401,12 +515,31 @@ export class DependencyGraphIntegrator {
       depByName.set(row.package_name, row.node_id);
     }
 
+    // Maven and Gradle: the jar of each dependency, with the classes it lists. The local repository first;
+    // when the project has JVM imports, the jar is downloaded from Maven Central once (see downloadMavenJar).
+    const importNodes = this.db.getNodesByKind('import');
+    const projectUsesJvm = importNodes.some(n => JVM_IMPORT_LANGUAGES.has(n.language));
+    const mavenJars = new Map<string, JarInfo>();
+    for (const row of depRows) {
+      if (row.ecosystem !== 'maven' && row.ecosystem !== 'gradle') continue;
+      // The locked version; a Gradle dependency without a lockfile has only its declared version, when exact
+      const version = row.resolved_version ?? (/^\d+(\.\d+)+([-.][\w.]+)?$/.test(row.declared_constraint ?? '') ? row.declared_constraint : null);
+      const colon = row.package_name.indexOf(':');
+      if (!version || colon <= 0) continue;
+      const groupId = row.package_name.slice(0, colon);
+      const artifactId = row.package_name.slice(colon + 1);
+      const jar = findLocalJar(groupId, artifactId, version) ?? (projectUsesJvm ? downloadMavenJar(groupId, artifactId, version) : null);
+      if (!jar) continue;
+      const classes = jarClassesOf(jar);
+      if (classes) mavenJars.set(row.node_id, { jar, classes });
+    }
+    const mavenPackages = new Map<string, Set<string>>();
+    for (const [depId, info] of mavenJars) mavenPackages.set(depId, packagesOfClasses(info.classes));
+
     // ── Step 1: Create `imports` edges (file → dependency) ────────────────────
     // Scan import nodes. The import node's `name` field contains the module
     // specifier (e.g., 'express', '@nestjs/core', 'github.com/gin-gonic/gin').
     // For each match, create an edge from the FILE node to the Dependency_Node.
-    const importNodes = this.db.getNodesByKind('import');
-
     // Track (file, dep) pairs to avoid duplicate edges
     const createdImportEdges = new Set<string>();
 
@@ -478,7 +611,7 @@ export class DependencyGraphIntegrator {
       const pkg = jvmWildcardPackage(importNode.name);
       if (!pkg) continue;
       const depId = this.matchImportToDependency(importNode.name, depByName, mavenPackages);
-      if (depId && mavenClasses.has(depId)) wildcards.push({ importId: importNode.id, filePath: importNode.filePath, pkg, depId });
+      if (depId && mavenJars.has(depId)) wildcards.push({ importId: importNode.id, filePath: importNode.filePath, pkg, depId });
     }
     for (const file of new Set(wildcards.map(w => w.filePath))) {
       const typeRefs = rawDb.all(
@@ -486,9 +619,13 @@ export class DependencyGraphIntegrator {
         [file],
       ) as Array<{ source_id: string; ref_name: string }>;
       for (const w of wildcards.filter(x => x.filePath === file)) {
-        const classes = mavenClasses.get(w.depId)!;
+        const info = mavenJars.get(w.depId)!;
+        let members: Set<string> | undefined; // the top-level names of the package, read once
         for (const ref of typeRefs) {
-          if (!classes.has(`${w.pkg}.${ref.ref_name}`)) continue;
+          if (!info.classes.has(`${w.pkg}.${ref.ref_name}`)) {
+            members ??= facadeMemberNames(info, w.pkg);
+            if (!members.has(ref.ref_name)) continue;
+          }
           const key = `${ref.source_id}→${w.importId}`;
           if (createdJavaEdges.has(key)) continue;
           this.db.insertEdge({ source: ref.source_id, target: w.importId, kind: 'references', confidence: 'inferred', confidenceScore: 0.8 });

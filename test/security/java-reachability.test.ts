@@ -246,9 +246,11 @@ describe('jvmImportLocalNames', () => {
   });
 });
 
-describe('wildcard imports and member calls', () => {
-  // A wildcard links to the classes a jar lists, so these tests need a jar. It is built in a temporary
-  // home directory (HOME), which the jar lookup uses, so the real ~/.m2 is not touched.
+/**
+ * A wildcard links to the classes a jar lists, so these tests need a jar. It is built in a temporary
+ * home directory (HOME), which the jar lookup uses, so the real ~/.m2 is not touched.
+ */
+function useFakeJarHome(): void {
   let realHome: string | undefined;
   let fakeHome = '';
   beforeEach(() => {
@@ -259,6 +261,11 @@ describe('wildcard imports and member calls', () => {
     fs.mkdirSync(path.join(classes, 'org', 'springframework', 'beans', 'factory', 'support'), { recursive: true });
     fs.writeFileSync(path.join(classes, 'org', 'springframework', 'beans', 'factory', 'BeanFactory.class'), '');
     fs.writeFileSync(path.join(classes, 'org', 'springframework', 'beans', 'factory', 'support', 'DefaultListableBeanFactory.class'), '');
+    // A Kotlin facade: a top-level function of the package, compiled by javac from a Java stand-in
+    const src = path.join(fakeHome, 'src', 'org', 'springframework', 'beans', 'factory');
+    fs.mkdirSync(src, { recursive: true });
+    fs.writeFileSync(path.join(src, 'UtilsKt.java'), 'package org.springframework.beans.factory;\npublic class UtilsKt {\n  public static void helperFn() {}\n  static void hidden() {}\n}\n');
+    execFileSync('javac', ['-d', classes, path.join(src, 'UtilsKt.java')]);
     fs.mkdirSync(jarDir, { recursive: true });
     execFileSync('zip', ['-qr', path.join(jarDir, 'spring-beans-5.3.17.jar'), 'org'], { cwd: classes });
     process.env.HOME = fakeHome;
@@ -267,6 +274,11 @@ describe('wildcard imports and member calls', () => {
     process.env.HOME = realHome;
     fs.rmSync(fakeHome, { recursive: true, force: true });
   });
+}
+
+describe('wildcard imports and member calls', () => {
+  useFakeJarHome();
+
   it('Kotlin: a wildcard import links the type names the file uses from that package', async () => {
     const src = `import org.springframework.beans.factory.*
 
@@ -317,5 +329,54 @@ describe('jvmWildcardPackage', () => {
     expect(jvmWildcardPackage('org.a.{B, _}')).toBe('org.a');
     expect(jvmWildcardPackage('org.a.B')).toBeNull();
     expect(jvmWildcardPackage('org.a.{B => C, D}')).toBeNull();
+  });
+});
+
+describe('top-level names and the Maven Central jar', () => {
+  it('reads the public methods of a class file, and no constructor or private method', async () => {
+    const { classMethodNames } = await import('../../src/security/integrator');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-classfile-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'UtilsKt.java'), 'public class UtilsKt {\n  public static void helperFn() {}\n  static void hidden() {}\n  public UtilsKt() {}\n}\n');
+      execFileSync('javac', ['-d', dir, path.join(dir, 'UtilsKt.java')]);
+      const names = classMethodNames(fs.readFileSync(path.join(dir, 'UtilsKt.class')));
+      expect(names.has('helperFn')).toBe(true);
+      expect(names.has('hidden')).toBe(false);
+      expect(names.has('<init>')).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('builds the Maven Central URL of a jar, and refuses a coordinate that is not a plain name', async () => {
+    const { mavenCentralJarUrl } = await import('../../src/security/integrator');
+    expect(mavenCentralJarUrl('org.springframework', 'spring-beans', '5.3.17'))
+      .toBe('https://repo1.maven.org/maven2/org/springframework/spring-beans/5.3.17/spring-beans-5.3.17.jar');
+    expect(mavenCentralJarUrl('org.x', '../evil', '1.0')).toBeNull();
+    expect(mavenCentralJarUrl('org.x', 'a', '1.0/../../b')).toBeNull();
+  });
+});
+
+describe('wildcard imports reach top-level functions', () => {
+  useFakeJarHome();
+
+  it('Kotlin: a call to a top-level function of a wildcard package links to the wildcard', async () => {
+    const src = `import org.springframework.beans.factory.*
+
+fun make() {
+    helperFn()
+}
+`;
+    expect(await verdictFor({ 'Service.kt': src })).toBe('affected');
+  });
+
+  it('a private function of the package is not a name the wildcard brings in', async () => {
+    const src = `import org.springframework.beans.factory.*
+
+fun make() {
+    hidden()
+}
+`;
+    expect(await verdictFor({ 'Service.kt': src })).not.toBe('affected');
   });
 });
