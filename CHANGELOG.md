@@ -7,6 +7,9 @@
 - **CISA KEV status** ([#126](https://github.com/davide-desio-eleva/kirograph/issues/126)): vulnerabilities listed in the CISA Known Exploited Vulnerabilities catalog are shown with the date CISA added them, in `kirograph vulns` (tag `[KEV]`, filter `--kev`), in the MCP vulnerability listing, in the security context warnings (`[KEV since <date>]`, listed first), and in the HTML security export (Overview count, KEV filter, badges).
 - **KEV in the risk score**: a CVE listed in KEV counts as exploited, so its exploitation term is 1.0 instead of its EPSS. Risk scores of CVEs not in KEV are unchanged.
 - **Reachability for Maven dependencies (Java)** ([#128](https://github.com/davide-desio-eleva/kirograph/issues/128)): a Java import is matched to its Maven dependency through the packages of the jar in the local repository (`~/.m2`), or through the `groupId` without it. Public Java methods are entry points, and a method is linked to the dependencies of the types it uses. A dependency used only from non-public Java code is `under_investigation` (reason `non_public_use`), not `not_affected`.
+- **Reachability for Gradle, and for Java, Kotlin and Scala fields** ([#130](https://github.com/davide-desio-eleva/kirograph/issues/130), [#131](https://github.com/davide-desio-eleva/kirograph/issues/131)): Gradle dependencies are read from the Gradle cache. A class is linked to a dependency through the types of its fields, and a public class is an entry point.
+- **Reachability for Kotlin** ([#132](https://github.com/davide-desio-eleva/kirograph/issues/132)): members are public by default; their types and called names link to the file's imports, as in Java.
+- **Reachability for Scala** ([#133](https://github.com/davide-desio-eleva/kirograph/issues/133)): `def`s are extracted; Scala's default is public; selector imports (`{X => Y}`) are linked under their local names.
 
 ## [1.6.4] - 2026-11-24: the Kiro agent file follows the enabled features
 
