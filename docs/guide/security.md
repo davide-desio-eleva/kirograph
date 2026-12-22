@@ -120,6 +120,10 @@ kirograph reachability lodash
 
 Accepts either a CVE ID or a package name. Shows: verdict, reaching entry point count, call paths (up to 5), unresolved symbols if any, and full impact summary (affected layers, entry points, distinct paths) when verdict is `affected`.
 
+**Java (Maven) reachability.** In Java, the entry points are the `public` methods; a method that uses a dependency links to it through the types it names (return and parameter types, `new X()`, local variables) and their imports. A Java import is matched to a Maven dependency by the packages its jar provides, read from the local Maven repository (`~/.m2`, which a build fills; nothing is downloaded or extracted). Without the jar, the dependency's `groupId` is used as the package prefix, which works for most libraries but not all.
+
+When Java code uses a dependency but no public member reaches it, the verdict is `under_investigation` with the reason `non_public_use`, not `not_affected`: frameworks such as Spring call non-public code by reflection, so the absence of a path does not prove the dependency is unused.
+
 ### `kirograph security export`
 
 Generate a self-contained HTML security dashboard with 10 tabs: Overview, Vulnerabilities, SBOM, VEX, Licenses, Staleness, Attack Surface, Secrets, Flows, and Remediation.

@@ -108,14 +108,18 @@ export class ReachabilityAnalyzer {
     const entryPoints: Array<{ id: string }> = rawDb.all(
       `SELECT id FROM nodes WHERE kind = 'route'
        UNION
-       SELECT id FROM nodes WHERE kind = 'function' AND is_exported = 1`,
+       SELECT id FROM nodes WHERE kind = 'function' AND is_exported = 1
+       UNION
+       SELECT id FROM nodes WHERE kind = 'method' AND language = 'java' AND visibility = 'public'`,
     );
 
     if (entryPoints.length === 0) {
-      // No entry points — cannot determine reachability
+      // No entry points — cannot determine reachability. Java code that uses the dependency is
+      // not "not affected": its public surface may be reached by a framework (see non_public_use).
+      const javaUse = this.usedByJavaCode(rawDb, dependencyNodeId);
       const result: ReachabilityResult = {
-        verdict: 'not_affected',
-        reason: 'no_entry_points',
+        verdict: javaUse ? 'under_investigation' : 'not_affected',
+        reason: javaUse ? 'non_public_use' : 'no_entry_points',
         paths: [],
         unresolvedSymbols: [],
         reachingEntryPointCount: 0,
@@ -157,6 +161,11 @@ export class ReachabilityAnalyzer {
     } else if (cappedUnresolved.length > 0) {
       verdict = 'under_investigation';
       reason = 'unresolved_imports';
+    } else if (this.usedByJavaCode(rawDb, dependencyNodeId)) {
+      // Java: a framework (Spring, Jakarta EE, …) calls non-public code by reflection, so the absence of
+      // a path from a public member does not prove the dependency is unused
+      verdict = 'under_investigation';
+      reason = 'non_public_use';
     } else {
       verdict = 'not_affected';
       reason = 'no_path_found';
@@ -294,6 +303,18 @@ export class ReachabilityAnalyzer {
     }
 
     return results;
+  }
+
+  /**
+   * Whether Java code references or calls the dependency. Used only for Java: the verdict for such a
+   * dependency cannot be "not affected" from the absence of a path, see non_public_use.
+   */
+  private usedByJavaCode(rawDb: any, dependencyNodeId: string): boolean {
+    return !!rawDb.get(
+      `SELECT 1 AS hit FROM edges e JOIN nodes s ON s.id = e.source
+       WHERE e.target = ? AND e.kind IN ('calls', 'references', 'imports') AND s.language = 'java' LIMIT 1`,
+      [dependencyNodeId],
+    );
   }
 
   /**
@@ -445,6 +466,8 @@ export function explainReachability(result: ReachabilityResult): string {
       return `Nothing in the indexed code explicitly imports, calls, or references this dependency — it has zero incoming edges in the call graph. This is common for dependencies a framework wires in via classpath scanning or reflection rather than an explicit reference (e.g. an embedded servlet container like Tomcat, Netty, or Jetty). The call graph has no signal about it either way, so "not reachable" can't be concluded.`;
     case 'unresolved_imports':
       return `No call/import/reference path was found from any entry point, but the backward traversal hit ${result.unresolvedSymbols.length} unresolved import${result.unresolvedSymbols.length === 1 ? '' : 's'} along the way (dynamic dispatch, reflection, or unindexed code — see below). The graph is incomplete near this dependency, so "not reachable" can't be concluded with confidence.`;
+    case 'non_public_use':
+      return `Java code uses this dependency, but not from a public method or class, and no public member reaches it. Frameworks (Spring, Jakarta EE, …) often call non-public code by reflection, so "not reachable" can't be concluded.`;
     case 'no_entry_points':
       return `No entry points (HTTP routes or exported functions) were found anywhere in the indexed project, so there's nowhere to start a reachability search from. This can mean the project genuinely has none (a library, not a server), or that entry-point detection missed them for this codebase.`;
     case 'no_path_found':

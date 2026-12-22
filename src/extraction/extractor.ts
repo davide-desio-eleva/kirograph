@@ -773,7 +773,7 @@ function walkTree(
     const name = specName ?? extractName(node, source, language, kind);
     if (name) {
       const id = makeNodeId(filePath, kind, name, node.startPosition.row + 1);
-      const visibility = extractVisibility(node, source, language);
+      const visibility = extractVisibility(node, source, language) ?? (isJavaPublic(node, source, language) ? 'public' : undefined);
       const graphNode: Node = {
         id,
         kind,
@@ -809,6 +809,7 @@ function walkTree(
 
       // Collect call references within this symbol
       collectCallRefs(node, source, id, unresolvedRefs, language);
+      if (language === 'java' && (kind === 'method' || kind === 'function')) collectJavaTypeRefs(node, source, id, unresolvedRefs);
       // Dart: a method's or function's body follows its signature as a sibling: its calls are the
       // function's, and it ends where the body ends
       const dartHolder = language === 'dart' && node.parent?.type === 'method_signature' ? node.parent : node;
@@ -1468,6 +1469,37 @@ function isExported(node: any): boolean {
     current = current.parent;
   }
   return false;
+}
+
+/** A Java member declared `public`: part of the package API, so an entry point for reachability. */
+function isJavaPublic(node: any, source: string, language: Language): boolean {
+  if (language !== 'java') return false;
+  for (let i = 0; i < node.childCount; i++) {
+    const child = node.child(i);
+    if (child.type === 'modifiers') return /\bpublic\b/.test(source.slice(child.startIndex, child.endIndex));
+  }
+  return false;
+}
+
+/**
+ * Java: the type names a method uses (return and parameter types, `new X()`, local variable types).
+ * The integrator links each name to the import of the same simple name in the file, which is how a
+ * method reaches a dependency. Left unresolved on purpose: a type outside the project stays a reference.
+ */
+function collectJavaTypeRefs(node: any, source: string, sourceId: string, unresolvedRefs: UnresolvedRef[]): void {
+  const seen = new Set<string>();
+  const walk = (n: any): void => {
+    if (n.type === 'type_identifier') {
+      const name = source.slice(n.startIndex, n.endIndex);
+      if (!seen.has(name)) {
+        seen.add(name);
+        unresolvedRefs.push({ sourceId, refName: name, refKind: 'reference', line: n.startPosition.row + 1, column: n.startPosition.column });
+      }
+      return;
+    }
+    for (let i = 0; i < n.namedChildCount; i++) walk(n.namedChild(i));
+  };
+  walk(node);
 }
 
 function isAsync(node: any): boolean {
