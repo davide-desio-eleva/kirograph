@@ -188,3 +188,59 @@ describe('Kotlin extraction for reachability', () => {
     }
   });
 });
+
+const scalaService = (modifier: string) => `import org.springframework.beans.factory.BeanFactory
+import org.springframework.beans.factory.support.DefaultListableBeanFactory
+
+class Service {
+  ${modifier}def make(): BeanFactory = {
+    new DefaultListableBeanFactory()
+  }
+}
+`;
+
+const scalaHolder = (classModifier: string) => `import org.springframework.beans.factory.BeanFactory
+
+${classModifier}class Holder(factory: BeanFactory)
+`;
+
+describe('Scala reachability through Scala sources', () => {
+  it('is affected when a public-by-default method uses the dependency', async () => {
+    expect(await verdictFor({ 'Service.scala': scalaService('') })).toBe('affected');
+  });
+
+  it('is under_investigation when the only use is in a private method', async () => {
+    expect(await verdictFor({ 'Service.scala': scalaService('private ') })).toBe('under_investigation');
+  });
+
+  it('is affected when a public class keeps the dependency in its constructor parameters', async () => {
+    expect(await verdictFor({ 'Holder.scala': scalaHolder('') })).toBe('affected');
+  });
+
+  it('is under_investigation when the class holding it is private', async () => {
+    expect(await verdictFor({ 'Holder.scala': scalaHolder('private ') })).toBe('under_investigation');
+  });
+
+  it('links a name brought in by a renaming selector import, under its local name', async () => {
+    // In Scala, { X => Y } brings Y into scope, so the code uses Dlbf
+    const selector = `import org.springframework.beans.factory.support.{DefaultListableBeanFactory => Dlbf, _}
+
+class Service {
+  def make(): Any = {
+    new Dlbf()
+  }
+}
+`;
+    expect(await verdictFor({ 'Service.scala': selector })).toBe('affected');
+  });
+});
+
+describe('jvmImportLocalNames', () => {
+  it('gives the name a file uses for a plain, a selector and a wildcard import', async () => {
+    const { jvmImportLocalNames } = await import('../../src/security/integrator');
+    expect(jvmImportLocalNames('org.a.B')).toEqual(['B']);
+    expect(jvmImportLocalNames('org.a.*')).toEqual([]);
+    expect(jvmImportLocalNames('org.a.{B => C, D, _}')).toEqual(['C', 'D']);
+    expect(jvmImportLocalNames('org.a.{B => _, E}')).toEqual(['E']);
+  });
+});

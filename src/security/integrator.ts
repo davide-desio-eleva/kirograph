@@ -229,6 +229,26 @@ function discoverLockFiles(projectRoot: string): LockFileInfo[] {
 // ── DependencyGraphIntegrator Class ───────────────────────────────────────────
 
 /**
+ * The names an import brings into a file, as the code uses them: `org.a.B` → `B`. A Scala selector
+ * import (`org.a.{B => C, D, _}`) brings C and D; a wildcard brings nothing a name can match.
+ */
+export function jvmImportLocalNames(name: string): string[] {
+  const brace = name.indexOf('{');
+  if (brace < 0) {
+    const simple = name.split('.').pop() ?? '';
+    return simple && simple !== '*' && simple !== '_' ? [simple] : [];
+  }
+  const selectors = name.slice(brace + 1, name.lastIndexOf('}')).split(',');
+  const names: string[] = [];
+  for (const selector of selectors) {
+    const parts = selector.split('=>').map(p => p.trim());
+    const local = parts.length === 2 ? parts[1] : parts[0];
+    if (local && local !== '_') names.push(local);
+  }
+  return names;
+}
+
+/**
  * The packages of the classes in a jar listing (`unzip -Z1` output): `org/apache/catalina/startup/Tomcat.class`
  * is in `org.apache.catalina.startup`. Resources and META-INF are not code, so they are skipped.
  */
@@ -383,13 +403,13 @@ export class DependencyGraphIntegrator {
     const javaImportsByName = new Map<string, Array<string>>(); // "file::simpleName" → import node IDs
     const javaFiles = new Set<string>();
     for (const importNode of importNodes) {
-      if (importNode.language !== 'java' && importNode.language !== 'kotlin') continue;
-      const simple = importNode.name.split('.').pop() ?? '';
-      if (!simple || simple === '*') continue;
+      if (importNode.language !== 'java' && importNode.language !== 'kotlin' && importNode.language !== 'scala') continue;
       javaFiles.add(importNode.filePath);
-      const key = `${importNode.filePath}::${simple}`;
-      const list = javaImportsByName.get(key);
-      if (list) list.push(importNode.id); else javaImportsByName.set(key, [importNode.id]);
+      for (const simple of jvmImportLocalNames(importNode.name)) {
+        const key = `${importNode.filePath}::${simple}`;
+        const list = javaImportsByName.get(key);
+        if (list) list.push(importNode.id); else javaImportsByName.set(key, [importNode.id]);
+      }
     }
     const createdJavaEdges = new Set<string>();
     for (const file of javaFiles) {
