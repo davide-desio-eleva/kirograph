@@ -1515,7 +1515,14 @@ function collectJvmTypeRefs(node: any, source: string, sourceId: string, unresol
     }
     if (n.type === 'call_expression') {
       const callee = n.firstNamedChild;
-      if (callee && (callee.type === 'simple_identifier' || callee.type === 'identifier')) add(source.slice(callee.startIndex, callee.endIndex), callee);
+      if (callee && (callee.type === 'simple_identifier' || callee.type === 'identifier')) {
+        add(source.slice(callee.startIndex, callee.endIndex), callee);
+      } else if (callee && (callee.type === 'navigation_expression' || callee.type === 'field_expression')) {
+        // x.foo(): Kotlin navigation_expression ends in a navigation_suffix; Scala field_expression ends in the name
+        const last = callee.lastNamedChild;
+        const member = last?.type === 'navigation_suffix' ? last.lastNamedChild : last;
+        if (member && (member.type === 'simple_identifier' || member.type === 'identifier')) add(source.slice(member.startIndex, member.endIndex), member);
+      }
     }
     for (let i = 0; i < n.namedChildCount; i++) walk(n.namedChild(i));
   };

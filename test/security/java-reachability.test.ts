@@ -1,4 +1,5 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach } from 'vitest';
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -242,5 +243,79 @@ describe('jvmImportLocalNames', () => {
     expect(jvmImportLocalNames('org.a.*')).toEqual([]);
     expect(jvmImportLocalNames('org.a.{B => C, D, _}')).toEqual(['C', 'D']);
     expect(jvmImportLocalNames('org.a.{B => _, E}')).toEqual(['E']);
+  });
+});
+
+describe('wildcard imports and member calls', () => {
+  // A wildcard links to the classes a jar lists, so these tests need a jar. It is built in a temporary
+  // home directory (HOME), which the jar lookup uses, so the real ~/.m2 is not touched.
+  let realHome: string | undefined;
+  let fakeHome = '';
+  beforeEach(() => {
+    realHome = process.env.HOME;
+    fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-fake-home-'));
+    const jarDir = path.join(fakeHome, '.m2', 'repository', 'org', 'springframework', 'spring-beans', '5.3.17');
+    const classes = path.join(fakeHome, 'classes');
+    fs.mkdirSync(path.join(classes, 'org', 'springframework', 'beans', 'factory', 'support'), { recursive: true });
+    fs.writeFileSync(path.join(classes, 'org', 'springframework', 'beans', 'factory', 'BeanFactory.class'), '');
+    fs.writeFileSync(path.join(classes, 'org', 'springframework', 'beans', 'factory', 'support', 'DefaultListableBeanFactory.class'), '');
+    fs.mkdirSync(jarDir, { recursive: true });
+    execFileSync('zip', ['-qr', path.join(jarDir, 'spring-beans-5.3.17.jar'), 'org'], { cwd: classes });
+    process.env.HOME = fakeHome;
+  });
+  afterEach(() => {
+    process.env.HOME = realHome;
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+  });
+  it('Kotlin: a wildcard import links the type names the file uses from that package', async () => {
+    const src = `import org.springframework.beans.factory.*
+
+class Service {
+    fun make(): BeanFactory = TODO()
+}
+`;
+    expect(await verdictFor({ 'Service.kt': src })).toBe('affected');
+  });
+
+  it('Scala: a wildcard import (org.a._) links the names the file uses', async () => {
+    const src = `import org.springframework.beans.factory._
+
+class Service {
+  def make(): BeanFactory = null
+}
+`;
+    expect(await verdictFor({ 'Service.scala': src })).toBe('affected');
+  });
+
+  it('a wildcard links nothing when the file uses no class of that package', async () => {
+    const src = `import org.springframework.beans.factory.*
+
+class Service {
+    fun make(): String = "x"
+}
+`;
+    expect(await verdictFor({ 'Service.kt': src })).not.toBe('affected');
+  });
+
+  it('Kotlin: a member call x.foo() links to an explicit import of foo', async () => {
+    const src = `import org.springframework.beans.factory.getBeanFactory
+
+fun make(x: Any) {
+    x.getBeanFactory()
+}
+`;
+    expect(await verdictFor({ 'Service.kt': src })).toBe('affected');
+  });
+});
+
+describe('jvmWildcardPackage', () => {
+  it('gives the package of a wildcard, and nothing for a named import', async () => {
+    const { jvmWildcardPackage } = await import('../../src/security/integrator');
+    expect(jvmWildcardPackage('org.a.*')).toBe('org.a');
+    expect(jvmWildcardPackage('org.a._')).toBe('org.a');
+    expect(jvmWildcardPackage('org.a.')).toBe('org.a');
+    expect(jvmWildcardPackage('org.a.{B, _}')).toBe('org.a');
+    expect(jvmWildcardPackage('org.a.B')).toBeNull();
+    expect(jvmWildcardPackage('org.a.{B => C, D}')).toBeNull();
   });
 });

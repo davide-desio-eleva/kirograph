@@ -10,6 +10,7 @@
 - **Reachability for Gradle, and for Java, Kotlin and Scala fields** ([#130](https://github.com/davide-desio-eleva/kirograph/issues/130), [#131](https://github.com/davide-desio-eleva/kirograph/issues/131)): Gradle dependencies are read from the Gradle cache. A class is linked to a dependency through the types of its fields, and a public class is an entry point.
 - **Reachability for Kotlin** ([#132](https://github.com/davide-desio-eleva/kirograph/issues/132)): members are public by default; their types and called names link to the file's imports, as in Java.
 - **Reachability for Scala** ([#133](https://github.com/davide-desio-eleva/kirograph/issues/133)): `def`s are extracted; Scala's default is public; selector imports (`{X => Y}`) are linked under their local names.
+- **Wildcard imports and member calls in Java, Kotlin and Scala**: `import org.a.*` (Scala `org.a._`) links each type name the file uses from that package, when the jar lists a class of that name; `x.foo()` links to an explicit `import org.a.foo`. Wildcards need the jar in the local Maven repository, as the package rule does.
 
 ## [1.6.4] - 2026-11-24: the Kiro agent file follows the enabled features
 

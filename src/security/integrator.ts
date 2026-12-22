@@ -252,13 +252,29 @@ export function jvmImportLocalNames(name: string): string[] {
  * The packages of the classes in a jar listing (`unzip -Z1` output): `org/apache/catalina/startup/Tomcat.class`
  * is in `org.apache.catalina.startup`. Resources and META-INF are not code, so they are skipped.
  */
+/** Languages whose import nodes name packages and classes (Java, Kotlin, Scala). */
+const JVM_IMPORT_LANGUAGES = new Set(['java', 'kotlin', 'scala']);
+
 export function packagesFromJarListing(entries: string[]): Set<string> {
-  const packages = new Set<string>();
+  return packagesOfClasses(jarClassesFromListing(entries));
+}
+
+/** The fully qualified class names in a jar listing (`org/a/B.class` → `org.a.B`), not META-INF. */
+export function jarClassesFromListing(entries: string[]): Set<string> {
+  const classes = new Set<string>();
   for (const entry of entries) {
     if (!entry.endsWith('.class') || entry.startsWith('META-INF/')) continue;
-    const slash = entry.lastIndexOf('/');
-    if (slash <= 0) continue;
-    packages.add(entry.slice(0, slash).replace(/\//g, '.'));
+    classes.add(entry.slice(0, -'.class'.length).replace(/\//g, '.'));
+  }
+  return classes;
+}
+
+/** The packages of a set of class names: `org.a.B` → `org.a`. Classes with no package are skipped. */
+export function packagesOfClasses(classes: Set<string>): Set<string> {
+  const packages = new Set<string>();
+  for (const c of classes) {
+    const dot = c.lastIndexOf('.');
+    if (dot > 0) packages.add(c.slice(0, dot));
   }
   return packages;
 }
@@ -290,16 +306,39 @@ export function findLocalJar(groupId: string, artifactId: string, version: strin
  * findLocalJar). Null when the jar is not there or cannot be listed: the caller then falls back to the
  * groupId rule. Only the jar's directory is read; nothing is extracted and nothing is downloaded.
  */
-export function mavenJarPackages(groupId: string, artifactId: string, version: string): Set<string> | null {
+export function mavenJarClasses(groupId: string, artifactId: string, version: string): Set<string> | null {
   const jar = findLocalJar(groupId, artifactId, version);
   if (!jar) return null;
   try {
     const listing = execFileSync('unzip', ['-Z1', jar], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
-    const packages = packagesFromJarListing(listing.split('\n'));
-    return packages.size > 0 ? packages : null;
+    const classes = jarClassesFromListing(listing.split('\n'));
+    return classes.size > 0 ? classes : null;
   } catch {
     return null;
   }
+}
+
+export function mavenJarPackages(groupId: string, artifactId: string, version: string): Set<string> | null {
+  const classes = mavenJarClasses(groupId, artifactId, version);
+  if (!classes) return null;
+  const packages = packagesOfClasses(classes);
+  return packages.size > 0 ? packages : null;
+}
+
+/**
+ * The package of a wildcard import, or null when the import names classes: `org.a.*` (Java), `org.a.`
+ * (Kotlin, which stores the import without the star), `org.a._` (Scala) and a Scala selector with `_`
+ * (`org.a.{B, _}`) all bring in org.a.
+ */
+export function jvmWildcardPackage(name: string): string | null {
+  const brace = name.indexOf('{');
+  if (brace >= 0) {
+    const selectors = name.slice(brace + 1, name.lastIndexOf('}')).split(',').map(s => s.trim());
+    return selectors.includes('_') ? name.slice(0, brace).replace(/\.$/, '') : null;
+  }
+  if (name.endsWith('.*') || name.endsWith('._')) return name.slice(0, -2);
+  // Kotlin stores the wildcard without the star: org.a.
+  return name.endsWith('.') ? name.slice(0, -1) : null;
 }
 
 export class DependencyGraphIntegrator {
@@ -335,16 +374,18 @@ export class DependencyGraphIntegrator {
     }
 
     // Maven: the packages each jar provides, when the jar is in the local repository
-    const mavenPackages = new Map<string, Set<string>>();
+    const mavenClasses = new Map<string, Set<string>>();
     for (const row of depRows) {
       if (row.ecosystem !== 'maven' && row.ecosystem !== 'gradle') continue;
       // The locked version; a Gradle dependency without a lockfile has only its declared version, when exact
       const version = row.resolved_version ?? (/^\d+(\.\d+)+([-.][\w.]+)?$/.test(row.declared_constraint ?? '') ? row.declared_constraint : null);
       const colon = row.package_name.indexOf(':');
       if (!version || colon <= 0) continue;
-      const pkgs = mavenJarPackages(row.package_name.slice(0, colon), row.package_name.slice(colon + 1), version);
-      if (pkgs) mavenPackages.set(row.node_id, pkgs);
+      const classes = mavenJarClasses(row.package_name.slice(0, colon), row.package_name.slice(colon + 1), version);
+      if (classes) mavenClasses.set(row.node_id, classes);
     }
+    const mavenPackages = new Map<string, Set<string>>();
+    for (const [depId, classes] of mavenClasses) mavenPackages.set(depId, packagesOfClasses(classes));
 
     // Edges into dependency nodes are rebuilt on every run. Without this, each re-index
     // stacks another copy of the same imports/references edges. (Extractor edges point at
@@ -403,7 +444,7 @@ export class DependencyGraphIntegrator {
     const javaImportsByName = new Map<string, Array<string>>(); // "file::simpleName" → import node IDs
     const javaFiles = new Set<string>();
     for (const importNode of importNodes) {
-      if (importNode.language !== 'java' && importNode.language !== 'kotlin' && importNode.language !== 'scala') continue;
+      if (!JVM_IMPORT_LANGUAGES.has(importNode.language)) continue;
       javaFiles.add(importNode.filePath);
       for (const simple of jvmImportLocalNames(importNode.name)) {
         const key = `${importNode.filePath}::${simple}`;
@@ -422,6 +463,35 @@ export class DependencyGraphIntegrator {
           const key = `${ref.source_id}→${importId}`;
           if (createdJavaEdges.has(key)) continue;
           this.db.insertEdge({ source: ref.source_id, target: importId, kind: 'references', confidence: 'inferred', confidenceScore: 0.8 });
+          createdJavaEdges.add(key);
+        }
+      }
+    }
+
+    // ── Step 1c: wildcard imports → the names a file uses from that package ────
+    // `import org.a.*` (Java, Kotlin) and `import org.a._` (Scala) bring in every class of org.a without
+    // naming it. The jar lists the classes, so a type name used in the file links to the wildcard import
+    // when the package has a class of that name. Without the jar, a wildcard links nothing.
+    const wildcards: Array<{ importId: string; filePath: string; pkg: string; depId: string }> = [];
+    for (const importNode of importNodes) {
+      if (!JVM_IMPORT_LANGUAGES.has(importNode.language)) continue;
+      const pkg = jvmWildcardPackage(importNode.name);
+      if (!pkg) continue;
+      const depId = this.matchImportToDependency(importNode.name, depByName, mavenPackages);
+      if (depId && mavenClasses.has(depId)) wildcards.push({ importId: importNode.id, filePath: importNode.filePath, pkg, depId });
+    }
+    for (const file of new Set(wildcards.map(w => w.filePath))) {
+      const typeRefs = rawDb.all(
+        `SELECT source_id, ref_name FROM unresolved_refs WHERE file_path = ? AND ref_kind = 'reference'`,
+        [file],
+      ) as Array<{ source_id: string; ref_name: string }>;
+      for (const w of wildcards.filter(x => x.filePath === file)) {
+        const classes = mavenClasses.get(w.depId)!;
+        for (const ref of typeRefs) {
+          if (!classes.has(`${w.pkg}.${ref.ref_name}`)) continue;
+          const key = `${ref.source_id}→${w.importId}`;
+          if (createdJavaEdges.has(key)) continue;
+          this.db.insertEdge({ source: ref.source_id, target: w.importId, kind: 'references', confidence: 'inferred', confidenceScore: 0.8 });
           createdJavaEdges.add(key);
         }
       }
