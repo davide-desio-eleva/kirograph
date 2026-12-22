@@ -308,6 +308,37 @@ export class DependencyGraphIntegrator {
       importsEdgesCreated++;
     }
 
+    // ── Step 1b: Java type names → import nodes ───────────────────────────────
+    // A Java method names the types it uses (`BeanFactory`), and the import of the file gives the full
+    // name (`org.springframework.beans.factory.BeanFactory`). Link the method to that import, so
+    // Step 2 sees a reference from a code symbol to the import, as it does for JS/TS.
+    const javaImportsByName = new Map<string, Array<string>>(); // "file::simpleName" → import node IDs
+    const javaFiles = new Set<string>();
+    for (const importNode of importNodes) {
+      if (!importNode.filePath.endsWith('.java')) continue;
+      const simple = importNode.name.split('.').pop() ?? '';
+      if (!simple || simple === '*') continue;
+      javaFiles.add(importNode.filePath);
+      const key = `${importNode.filePath}::${simple}`;
+      const list = javaImportsByName.get(key);
+      if (list) list.push(importNode.id); else javaImportsByName.set(key, [importNode.id]);
+    }
+    const createdJavaEdges = new Set<string>();
+    for (const file of javaFiles) {
+      const typeRefs = rawDb.all(
+        `SELECT source_id, ref_name FROM unresolved_refs WHERE file_path = ? AND ref_kind = 'reference'`,
+        [file],
+      ) as Array<{ source_id: string; ref_name: string }>;
+      for (const ref of typeRefs) {
+        for (const importId of javaImportsByName.get(`${file}::${ref.ref_name}`) ?? []) {
+          const key = `${ref.source_id}→${importId}`;
+          if (createdJavaEdges.has(key)) continue;
+          this.db.insertEdge({ source: ref.source_id, target: importId, kind: 'references', confidence: 'inferred', confidenceScore: 0.8 });
+          createdJavaEdges.add(key);
+        }
+      }
+    }
+
     // ── Step 2: Create `references` edges (code symbol → dependency) ──────────
     // For each import node that matched a dependency, find code symbols in the
     // same file that call or reference that import node. Those symbols effectively
@@ -414,6 +445,22 @@ export class DependencyGraphIntegrator {
           return depByName.get(baseName)!;
         }
       }
+    }
+
+    // Maven (Java/Kotlin): the dependency is keyed "groupId:artifactId" but an import is a
+    // package name, which starts with the groupId (org.springframework.beans.factory.BeanFactory
+    // → org.springframework:spring-beans). Only Maven keys (containing ":") are considered, so
+    // npm/Go names are not matched by this rule. When several groupIds match, the longest wins.
+    if (specifier.includes(".") && !specifier.includes("/")) {
+      let best: { groupId: string; depId: string } | null = null;
+      for (const [key, depId] of depByName) {
+        const colon = key.indexOf(":");
+        if (colon <= 0) continue;
+        const groupId = key.slice(0, colon);
+        if (specifier !== groupId && !specifier.startsWith(groupId + ".")) continue;
+        if (!best || groupId.length > best.groupId.length) best = { groupId, depId };
+      }
+      if (best) return best.depId;
     }
 
     // Go module path matching: try progressively shorter prefixes

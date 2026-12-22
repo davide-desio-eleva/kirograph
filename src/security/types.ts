@@ -77,6 +77,7 @@ export type ReachabilityReason =
   | 'no_dependency_link'    // under_investigation: the vulnerability isn't linked to any dependency node
   | 'no_call_graph_signal'  // under_investigation: the dependency has zero incoming calls/imports/references edges anywhere
   | 'unresolved_imports'    // under_investigation: the backward traversal hit dead-end import nodes
+  | 'non_public_use'        // under_investigation: Java code uses the dependency, but not from a public member (frameworks may call it via reflection)
   | 'no_entry_points'       // not_affected: the project has no routes or exported functions at all
   | 'no_path_found';        // not_affected: traversal completed, no path to any entry point, no unresolved imports
 

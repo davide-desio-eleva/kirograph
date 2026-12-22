@@ -1,0 +1,98 @@
+import { describe, it, expect, afterEach } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import KiroGraph from '../../src/index';
+import { DependencyGraphIntegrator } from '../../src/security/integrator';
+import { ReachabilityAnalyzer } from '../../src/security/reachability';
+import { loadConfig } from '../../src/config';
+
+const SPRING_POM = `<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>demo</groupId>
+  <artifactId>java-reach</artifactId>
+  <version>1.0.0</version>
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-beans</artifactId>
+      <version>5.3.17</version>
+    </dependency>
+  </dependencies>
+</project>
+`;
+
+const service = (modifier: string) => `import org.springframework.beans.factory.BeanFactory;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+
+public class Service {
+    ${modifier}BeanFactory make() {
+        return new DefaultListableBeanFactory();
+    }
+}
+`;
+
+let root: string;
+afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+/** Index a Maven project that uses spring-beans, then ask reachability about one CVE. */
+async function verdictFor(modifier: string): Promise<string | undefined> {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-java-reach-'));
+  fs.writeFileSync(path.join(root, 'pom.xml'), SPRING_POM);
+  fs.mkdirSync(path.join(root, 'src'));
+  fs.writeFileSync(path.join(root, 'src', 'Service.java'), service(modifier));
+  // No network: auto-enrichment off. The vulnerability is recorded below, by hand.
+  const kg = await KiroGraph.init(root, { enableSecurity: true, enableArchitecture: true, securityAutoEnrich: false });
+  try {
+    await kg.indexAll();
+    const db = kg.getDatabase();
+    const raw = db.getRawDb();
+    const dep = raw.get(`SELECT node_id FROM sec_dependencies WHERE package_name = 'org.springframework:spring-beans'`);
+    expect(dep).toBeDefined();
+    const vulnId = 'vuln:CVE-2022-22965';
+    raw.run(`INSERT INTO nodes (id, kind, name, qualified_name, file_path, language, start_line, end_line, start_column, end_column, updated_at)
+             VALUES (?, 'vulnerability', 'CVE-2022-22965', 'CVE-2022-22965', 'CVE-2022-22965', 'unknown', 0, 0, 0, 0, 0)`, [vulnId]);
+    raw.run(`INSERT INTO sec_vulnerabilities (node_id, cve_id, severity_score, affected_ranges, source_database)
+             VALUES (?, 'CVE-2022-22965', 9.8, '[]', 'osv')`, [vulnId]);
+    raw.run(`INSERT INTO edges (source, target, kind) VALUES (?, ?, 'has_vulnerability')`, [dep.node_id, vulnId]);
+    await new DependencyGraphIntegrator(db, root).integrate();
+    const result = await new ReachabilityAnalyzer(db, await loadConfig(root)).analyze(vulnId);
+    return result.verdict;
+  } finally {
+    kg.close();
+  }
+}
+
+describe('Maven reachability through Java sources', () => {
+  it('is affected when a public method of the project uses the dependency', async () => {
+    expect(await verdictFor('public ')).toBe('affected');
+  });
+
+  it('is not affected when the only use is in non-public code', async () => {
+    expect(await verdictFor('')).toBe('under_investigation');
+  });
+});
+
+describe('Java extraction for reachability', () => {
+  it('marks public members as exported and records the types a method uses', async () => {
+    const { extractFile } = await import('../../src/extraction/extractor');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-java-extract-'));
+    try {
+      const file = path.join(dir, 'Service.java');
+      fs.writeFileSync(file, service('public '));
+      const result = await extractFile(file, dir, fs.readFileSync(file, 'utf8'));
+      expect(result).not.toBeNull();
+      const make = result!.nodes.find(n => n.kind === 'method' && n.name === 'make')!;
+      expect(make.isExported).toBe(true);
+      const refs = result!.unresolvedRefs.filter(r => r.sourceId === make.id).map(r => r.refName);
+      expect(refs).toEqual(expect.arrayContaining(['BeanFactory', 'DefaultListableBeanFactory']));
+
+      fs.writeFileSync(file, service(''));
+      const hidden = await extractFile(file, dir, fs.readFileSync(file, 'utf8'));
+      expect(hidden!.nodes.find(n => n.kind === 'method' && n.name === 'make')!.isExported).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
