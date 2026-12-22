@@ -120,9 +120,11 @@ kirograph reachability lodash
 
 Accepts either a CVE ID or a package name. Shows: verdict, reaching entry point count, call paths (up to 5), unresolved symbols if any, and full impact summary (affected layers, entry points, distinct paths) when verdict is `affected`.
 
-**Java (Maven) reachability.** In Java, the entry points are the `public` methods; a method that uses a dependency links to it through the types it names (return and parameter types, `new X()`, local variables) and their imports. A Java import is matched to a Maven dependency by the packages its jar provides, read from the local Maven repository (`~/.m2`, which a build fills; nothing is downloaded or extracted). Without the jar, the dependency's `groupId` is used as the package prefix, which works for most libraries but not all.
+**Java, Kotlin and Scala reachability.** The entry points are the `public` members of a class or function (Kotlin's and Scala's default is public). A symbol that uses a dependency links to it through the type names it uses (return and parameter types, `new X()`, calls, and the members it reads), matched to the imports of its file. A wildcard import (`org.a.*`, Scala `org.a._`) links a name the file uses when its package has a class or a top-level function of that name. A Scala implicit conversion links a member call approximately, by name (see Limitations).
 
-When Java code uses a dependency but no public member reaches it, the verdict is `under_investigation` with the reason `non_public_use`, not `not_affected`: frameworks such as Spring call non-public code by reflection, so the absence of a path does not prove the dependency is unused.
+A JVM import is matched to a Maven or Gradle dependency by the packages its jar provides. The jar is read from the local repository (`~/.m2`, or the Gradle cache). When the project has JVM imports and the jar is not there, it is downloaded once from Maven Central into `~/.kirograph/jars`. Set `KIROGRAPH_NO_JAR_FETCH=1` to keep the analysis offline; without a jar, the dependency's `groupId` is used as the package prefix, which works for most libraries but not all.
+
+When JVM code uses a dependency but no public member reaches it, the verdict is `under_investigation` with the reason `non_public_use`, not `not_affected`: frameworks such as Spring call non-public code by reflection, so the absence of a path does not prove the dependency is unused.
 
 ### `kirograph security export`
 
@@ -547,3 +549,5 @@ The traversal encountered at least one unresolved import or symbol whose outgoin
 - **OWASP mapping**: OWASP Top 10 category tagging in `kirograph security flows` is heuristic-based on CVE text analysis; categories may not be accurate for all findings.
 - **Secrets scanner false positives**: The secrets scanner may produce false positives for generic patterns (e.g. placeholder strings that match key formats). Review findings before acting on them.
 - **SAST flows are structural**: Security flow detection (`kirograph security flows`) uses structural call-graph analysis, not data taint tracking. Results indicate potential risk but do not confirm exploitability.
+- **JVM entry points are wide**: a public class that holds a dependency in a field is an entry point, so a field used only in the class's private code is `affected`. A field's type links to its class, not to the field.
+- **Scala implicit conversions are approximate**: a member call links to a dependency by its name alone, because the receiver's type is not inferred. It can link a name another value has, which makes the verdict more conservative, not less.
