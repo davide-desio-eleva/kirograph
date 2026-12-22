@@ -79,3 +79,31 @@ describe('Maven packages read from the jar', () => {
     expect(result).toBe('dep:two');
   });
 });
+
+describe('local jar lookup for Maven and Gradle', () => {
+  it('finds the jar in ~/.m2 first, then in the Gradle cache under its hash directory', async () => {
+    const fs = await import('fs');
+    const os = await import('os');
+    const path = await import('path');
+    const { findLocalJar } = await import('../src/security/integrator');
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-home-'));
+    const saved = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      expect(findLocalJar('org.x', 'lib', '1.0')).toBeNull();
+
+      const gradleDir = path.join(home, '.gradle', 'caches', 'modules-2', 'files-2.1', 'org.x', 'lib', '1.0', 'abc123');
+      fs.mkdirSync(gradleDir, { recursive: true });
+      fs.writeFileSync(path.join(gradleDir, 'lib-1.0.jar'), '');
+      expect(findLocalJar('org.x', 'lib', '1.0')).toBe(path.join(gradleDir, 'lib-1.0.jar'));
+
+      const mavenDir = path.join(home, '.m2', 'repository', 'org', 'x', 'lib', '1.0');
+      fs.mkdirSync(mavenDir, { recursive: true });
+      fs.writeFileSync(path.join(mavenDir, 'lib-1.0.jar'), '');
+      expect(findLocalJar('org.x', 'lib', '1.0')).toBe(path.join(mavenDir, 'lib-1.0.jar'));
+    } finally {
+      process.env.HOME = saved;
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+});

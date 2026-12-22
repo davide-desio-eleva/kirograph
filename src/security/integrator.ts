@@ -244,13 +244,35 @@ export function packagesFromJarListing(entries: string[]): Set<string> {
 }
 
 /**
- * The packages a Maven dependency provides, read from its jar in the local repository (~/.m2), which
- * a build fills. Null when the jar is not there or cannot be listed: the caller then falls back to
- * the groupId rule. Only the jar's directory is read; nothing is extracted and nothing is downloaded.
+ * The jar of a Maven artifact in a local cache, or null. Maven keeps it at
+ * ~/.m2/repository/<group>/<artifact>/<version>/; Gradle at
+ * ~/.gradle/caches/modules-2/files-2.1/<group>/<artifact>/<version>/<hash>/ (the hash is a directory
+ * per downloaded file, so it is searched).
+ */
+export function findLocalJar(groupId: string, artifactId: string, version: string): string | null {
+  const file = `${artifactId}-${version}.jar`;
+  const maven = path.join(os.homedir(), '.m2', 'repository', ...groupId.split('.'), artifactId, version, file);
+  if (fs.existsSync(maven)) return maven;
+  const gradleVersionDir = path.join(os.homedir(), '.gradle', 'caches', 'modules-2', 'files-2.1', groupId, artifactId, version);
+  try {
+    for (const hash of fs.readdirSync(gradleVersionDir)) {
+      const candidate = path.join(gradleVersionDir, hash, file);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  } catch {
+    // not in the Gradle cache
+  }
+  return null;
+}
+
+/**
+ * The packages a Maven or Gradle dependency provides, read from its jar in a local cache (see
+ * findLocalJar). Null when the jar is not there or cannot be listed: the caller then falls back to the
+ * groupId rule. Only the jar's directory is read; nothing is extracted and nothing is downloaded.
  */
 export function mavenJarPackages(groupId: string, artifactId: string, version: string): Set<string> | null {
-  const jar = path.join(os.homedir(), '.m2', 'repository', ...groupId.split('.'), artifactId, version, `${artifactId}-${version}.jar`);
-  if (!fs.existsSync(jar)) return null;
+  const jar = findLocalJar(groupId, artifactId, version);
+  if (!jar) return null;
   try {
     const listing = execFileSync('unzip', ['-Z1', jar], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
     const packages = packagesFromJarListing(listing.split('\n'));
@@ -285,8 +307,8 @@ export class DependencyGraphIntegrator {
     const rawDb = this.db.getRawDb();
 
     // Get all dependency nodes with their package names and ecosystems
-    const depRows: Array<{ node_id: string; package_name: string; ecosystem: string; resolved_version: string | null }> =
-      rawDb.all('SELECT node_id, package_name, ecosystem, resolved_version FROM sec_dependencies');
+    const depRows: Array<{ node_id: string; package_name: string; ecosystem: string; resolved_version: string | null; declared_constraint: string | null }> =
+      rawDb.all('SELECT node_id, package_name, ecosystem, resolved_version, declared_constraint FROM sec_dependencies');
 
     if (depRows.length === 0) {
       return { importsEdgesCreated, referencesEdgesCreated };
@@ -295,10 +317,12 @@ export class DependencyGraphIntegrator {
     // Maven: the packages each jar provides, when the jar is in the local repository
     const mavenPackages = new Map<string, Set<string>>();
     for (const row of depRows) {
-      if (row.ecosystem !== 'maven' || !row.resolved_version) continue;
+      if (row.ecosystem !== 'maven' && row.ecosystem !== 'gradle') continue;
+      // The locked version; a Gradle dependency without a lockfile has only its declared version, when exact
+      const version = row.resolved_version ?? (/^\d+(\.\d+)+([-.][\w.]+)?$/.test(row.declared_constraint ?? '') ? row.declared_constraint : null);
       const colon = row.package_name.indexOf(':');
-      if (colon <= 0) continue;
-      const pkgs = mavenJarPackages(row.package_name.slice(0, colon), row.package_name.slice(colon + 1), row.resolved_version);
+      if (!version || colon <= 0) continue;
+      const pkgs = mavenJarPackages(row.package_name.slice(0, colon), row.package_name.slice(colon + 1), version);
       if (pkgs) mavenPackages.set(row.node_id, pkgs);
     }
 
