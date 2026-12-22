@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS sec_vulnerabilities (
   epss_score REAL,                  -- EPSS exploitation probability (0.0–1.0)
   epss_percentile REAL,             -- EPSS percentile among all CVEs (0.0–1.0)
   epss_fetched_at INTEGER,          -- epoch ms of last EPSS fetch
+  kev INTEGER,                      -- 1 when listed in CISA KEV (known exploited), else 0
+  kev_date_added TEXT,              -- date CISA added the CVE to KEV (YYYY-MM-DD)
   affected_ranges TEXT NOT NULL,    -- JSON array of VersionRange objects
   fixed_version TEXT,
   summary TEXT,                     -- truncated to 500 chars

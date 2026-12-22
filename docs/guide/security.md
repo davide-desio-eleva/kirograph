@@ -98,6 +98,7 @@ kirograph vulns --add CVE-2024-1234 --package lodash --version 4.17.20
 | `--severity <level>` | Filter by severity: `critical`, `high`, `medium`, `low` |
 | `--verdict <verdict>` | Filter by verdict: `affected`, `not_affected`, `under_investigation` |
 | `--epss <threshold>` | Filter by EPSS exploitation probability (0.0–1.0, e.g. `--epss 0.5`) |
+| `--kev` | Show only the vulnerabilities listed in CISA KEV (known to be exploited) |
 | `--stale` | Show staleness score of the affected dependency alongside each CVE |
 | `--sort <key>` | Sort results by: `risk` (default), `cvss`, `epss`, `name` |
 | `--group-by workspace` | Group output by source manifest directory (monorepo support) |
@@ -122,6 +123,8 @@ Accepts either a CVE ID or a package name. Shows: verdict, reaching entry point 
 ### `kirograph security export`
 
 Generate a self-contained HTML security dashboard with 10 tabs: Overview, Vulnerabilities, SBOM, VEX, Licenses, Staleness, Attack Surface, Secrets, Flows, and Remediation.
+
+The Overview counts the CVEs listed in CISA KEV, and the Vulnerabilities tab tags each one with its KEV date and has a KEV filter.
 
 ```bash
 kirograph security export [path]
@@ -252,13 +255,15 @@ Suppressions are stored in `.kirograph/security-suppressions.json`. Expired supp
 Each vulnerability receives a combined risk score on a 0–10 scale:
 
 ```
-risk_score = reachability_factor × (0.4 × CVSS + 0.6 × EPSS) × staleness_bonus
+risk_score = reachability_factor × (0.4 × CVSS + 0.6 × exploitation) × staleness_bonus
 ```
 
 - **reachability_factor**: 1.0 if `affected`, 0.5 if `under_investigation`, 0.1 if `not_affected`
 - **CVSS**: normalized CVSS v3.1 base score (0–10)
-- **EPSS**: exploitation probability weight (0.0–1.0)
+- **exploitation**: 1.0 when the CVE is listed in CISA KEV (known to be exploited), otherwise its EPSS exploitation probability (0.0–1.0)
 - **staleness_bonus**: up to 1.2× multiplier for stale dependencies
+
+Vulnerabilities listed in the [CISA Known Exploited Vulnerabilities (KEV) catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) are tagged `[KEV]` in `kirograph vulns` output. KEV is not exhaustive, so it complements CVSS and EPSS.
 
 The score is shown as a badge `[Risk: 8.5]` in `kirograph vulns` output and used as the default sort order (`--sort risk`).
 

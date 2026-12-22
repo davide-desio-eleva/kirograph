@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **CISA KEV status** ([#126](https://github.com/davide-desio-eleva/kirograph/issues/126)): vulnerabilities listed in the CISA Known Exploited Vulnerabilities catalog are shown with the date CISA added them, in `kirograph vulns` (tag `[KEV]`, filter `--kev`), in the MCP vulnerability listing, in the security context warnings (`[KEV since <date>]`, listed first), and in the HTML security export (Overview count, KEV filter, badges).
+- **KEV in the risk score**: a CVE listed in KEV counts as exploited, so its exploitation term is 1.0 instead of its EPSS. Risk scores of CVEs not in KEV are unchanged.
+
 ## [1.6.4] - 2026-11-24: the Kiro agent file follows the enabled features
 
 ### Fixed

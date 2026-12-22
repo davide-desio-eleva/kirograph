@@ -243,7 +243,7 @@ kirograph install --target kiro   # install for a specific platform only</code><
         <tr><td>OSV vulnerability database</td><td>✅</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
         <tr><td>Batch OSV queries (1000 deps/request)</td><td>✅</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
         <tr><td>Call-graph reachability analysis</td><td>✅</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
-        <tr><td>Combined risk score (CVSS + EPSS + reachability + staleness)</td><td>✅</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+        <tr><td>Combined risk score (CVSS + EPSS or CISA KEV + reachability + staleness)</td><td>✅</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
         <tr><td>Architecture-layer impact (affected layers)</td><td>✅</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
         <tr><td>CycloneDX 1.5 SBOM export</td><td>✅</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
         <tr><td>CycloneDX 1.5 VEX export</td><td>✅</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
@@ -791,7 +791,7 @@ kirograph install --target kiro   # install for a specific platform only</code><
           <tr><td><code>kirograph-architecture.md</code></td><td><code>/kirograph-architecture</code></td><td>Architecture exploration — packages, layers, coupling metrics, cycles</td></tr>
           <tr><td><code>kirograph-onboard.md</code></td><td><code>/kirograph-onboard</code></td><td>Onboarding a new codebase — structure, entry points, key symbols</td></tr>
           <tr><td><code>kirograph-refactor.md</code></td><td><code>/kirograph-refactor</code></td><td>Safe refactoring — blast radius, rename preview, verify changes</td></tr>
-          <tr><td><code>kirograph-security.md</code></td><td><code>/kirograph-security</code></td><td>Security audit — CVE triage, EPSS prioritization, reachability deep-dive, license compliance, staleness check, SBOM/VEX export <em>(written only when <code>enableSecurity: true</code>)</em></td></tr>
+          <tr><td><code>kirograph-security.md</code></td><td><code>/kirograph-security</code></td><td>Security audit — CVE triage, EPSS and KEV prioritization, reachability deep-dive, license compliance, staleness check, SBOM/VEX export <em>(written only when <code>enableSecurity: true</code>)</em></td></tr>
         </tbody>
       </table>
     </div>
@@ -1695,7 +1695,7 @@ kirograph docs reembed                      # re-embed with current model</code>
         <thead><tr><th>Command</th><th>Description</th></tr></thead>
         <tbody>
           <tr><td><code>kirograph security [path]</code></td><td>Overview: dep count, vulnerability count, verdict breakdown, stale warnings (<code>--refresh-staleness</code>)</td></tr>
-          <tr><td><code>kirograph vulns [path]</code></td><td>List vulnerabilities — <code>--severity</code>, <code>--verdict</code>, <code>--epss &lt;n&gt;</code>, <code>--stale</code>, <code>--refresh</code>, <code>--add</code></td></tr>
+          <tr><td><code>kirograph vulns [path]</code></td><td>List vulnerabilities — <code>--severity</code>, <code>--verdict</code>, <code>--epss &lt;n&gt;</code>, <code>--kev</code>, <code>--stale</code>, <code>--refresh</code>, <code>--add</code></td></tr>
           <tr><td><code>kirograph reachability &lt;target&gt;</code></td><td>Check reachability for a CVE ID or package name — verdict, call paths, impact summary. <code>--explain</code> adds a plain-English reason for the verdict (why a path was/wasn't found).</td></tr>
           <tr><td><code>kirograph licenses [path]</code></td><td>List dependency licenses, check policy (<code>--policy</code>, <code>--deny</code>, <code>--warn</code>)</td></tr>
           <tr><td><code>kirograph staleness [path]</code></td><td>Check dependency freshness against registries (<code>--threshold</code>, <code>--refresh</code>)</td></tr>

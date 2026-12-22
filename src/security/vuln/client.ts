@@ -14,6 +14,7 @@ import type { CVERecord, EnrichmentResult } from '../types';
 import type { VulnDatabaseAdapter, BatchQuery } from './types';
 import { logError, logWarn } from '../../errors';
 import { EpssClient } from './epss-client';
+import { KevClient } from './kev-client';
 
 const BATCH_CHUNK_SIZE = 1000;
 
@@ -21,22 +22,25 @@ const BATCH_CHUNK_SIZE = 1000;
  * Compute a combined risk score (0.0–10.0) for a vulnerability.
  *
  * Formula:
- *   risk = reachability_factor × (0.4 × cvss_normalized + 0.6 × epss) × staleness_bonus
+ *   risk = reachability_factor × (0.4 × cvss_normalized + 0.6 × exploitation) × staleness_bonus
  *   scaled to 0–10: min(risk × 10, 10.0)
+ *   exploitation = 1.0 when the CVE is listed in CISA KEV (known to be exploited), else its EPSS
  *
  * @param cvss        - CVSS base score (0.0–10.0), null treated as 5.0
  * @param epss        - EPSS exploitation probability (0.0–1.0), null treated as 0.0
  * @param verdict     - Reachability verdict or null/undefined
  * @param staleness   - Dependency staleness score (0.0–1.0), null treated as 0.0
+ * @param kev         - Listed in CISA KEV
  */
 export function computeRiskScore(
   cvss: number | null | undefined,
   epss: number | null | undefined,
   verdict: string | null | undefined,
   staleness: number | null | undefined,
+  kev?: boolean | null,
 ): number {
   const cvssNormalized = (cvss ?? 5.0) / 10.0;
-  const epssValue = epss ?? 0.0;
+  const epssValue = kev ? 1.0 : (epss ?? 0.0);
 
   let reachabilityFactor: number;
   if (verdict === 'affected') {
@@ -133,8 +137,9 @@ export class VulnerabilityDatabaseClient {
     // Check the other installed copies too, without changing what's stored.
     await this.enrichDuplicateVersions(rawDb, queryableDeps, result);
 
-    // Enrich stored vulnerabilities with EPSS scores
+    // Enrich stored vulnerabilities with EPSS scores and CISA KEV status
     await this.enrichEpss(rawDb);
+    await this.enrichKev(rawDb);
 
     // Compute combined risk scores after all enrichment is done
     await this.computeRiskScores(rawDb);
@@ -177,18 +182,42 @@ export class VulnerabilityDatabaseClient {
   }
 
   /**
+   * Mark which stored vulnerabilities are listed in CISA KEV, with the date each was added.
+   * Every stored CVE is set: a CVE that has left the catalog is unmarked. A failed download leaves
+   * the marks as they were.
+   */
+  private async enrichKev(rawDb: any): Promise<void> {
+    try {
+      const catalog = await new KevClient().fetchCatalog();
+      if (catalog.size === 0) return;
+      const cveRows: Array<{ cve_id: string }> = rawDb.all(`SELECT cve_id FROM sec_vulnerabilities`);
+      for (const { cve_id } of cveRows) {
+        const entry = catalog.get(cve_id.toUpperCase());
+        rawDb.run(
+          `UPDATE sec_vulnerabilities SET kev = ?, kev_date_added = ? WHERE cve_id = ?`,
+          [entry ? 1 : 0, entry?.dateAdded ?? null, cve_id],
+        );
+      }
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      logWarn(`[sec:kev] KEV enrichment failed (non-critical): ${msg}`);
+    }
+  }
+
+  /**
    * Compute and persist combined risk scores for all stored vulnerabilities.
-   * Called after EPSS enrichment so epss_score values are up to date.
+   * Called after EPSS and KEV enrichment so their values are up to date.
    */
   private async computeRiskScores(rawDb: any): Promise<void> {
     const rows: Array<{
       node_id: string;
       severity_score: number | null;
       epss_score: number | null;
+      kev: number | null;
       verdict: string | null;
       staleness_score: number | null;
     }> = rawDb.all(`
-      SELECT v.node_id, v.severity_score, v.epss_score,
+      SELECT v.node_id, v.severity_score, v.epss_score, v.kev,
              r.verdict,
              d.staleness_score
       FROM sec_vulnerabilities v
@@ -197,7 +226,7 @@ export class VulnerabilityDatabaseClient {
       LEFT JOIN sec_reachability r ON r.vulnerability_node_id = v.node_id
     `);
     for (const row of rows) {
-      const score = computeRiskScore(row.severity_score, row.epss_score, row.verdict, row.staleness_score);
+      const score = computeRiskScore(row.severity_score, row.epss_score, row.verdict, row.staleness_score, row.kev === 1);
       rawDb.run(`UPDATE sec_vulnerabilities SET risk_score = ? WHERE node_id = ?`, [score, row.node_id]);
     }
   }

@@ -28,6 +28,8 @@ interface VulnRow {
   fixed_version: string | null;
   summary: string | null;
   affected_ranges: string | null;
+  kev: number | null;
+  kev_date_added: string | null;
   package_name: string | null;
   ecosystem: string | null;
   resolved_version: string | null;
@@ -94,6 +96,7 @@ function generateHtml(params: {
   const affected = vulns.filter(v => v.verdict === 'affected').length;
   const underInvestigation = vulns.filter(v => v.verdict === 'under_investigation').length;
   const notAffected = vulns.filter(v => v.verdict === 'not_affected').length;
+  const kevCount = vulns.filter(v => v.kev === 1).length;
   const staleDeps = deps.filter(d => (d.staleness_score ?? 0) >= 0.3).length;
 
   // Top 5 by EPSS × CVSS
@@ -430,6 +433,10 @@ tr.verdict-not-affected td:first-child { border-left: 3px solid var(--green); }
         <div class="stat-value green">${notAffected}</div>
       </div>
       <div class="stat-card">
+        <div class="stat-label">Known Exploited (CISA KEV)</div>
+        <div class="stat-value ${kevCount > 0 ? 'red' : 'green'}">${kevCount}</div>
+      </div>
+      <div class="stat-card">
         <div class="stat-label">Stale Dependencies</div>
         <div class="stat-value ${staleDeps > 0 ? 'yellow' : 'green'}">${staleDeps}</div>
       </div>
@@ -454,6 +461,7 @@ tr.verdict-not-affected td:first-child { border-left: 3px solid var(--green); }
           ${topRiskCve.risk_score != null ? `<span class="badge ${topRiskCve.risk_score >= 7 ? 'badge-red' : topRiskCve.risk_score >= 4 ? 'badge-yellow' : 'badge-gray'}">Risk ${topRiskCve.risk_score.toFixed(1)}</span>` : ''}
           ${topRiskCve.severity_score != null ? `<span class="badge ${topRiskCve.severity_score >= 9 ? 'badge-red' : topRiskCve.severity_score >= 7 ? 'badge-orange' : topRiskCve.severity_score >= 4 ? 'badge-yellow' : 'badge-gray'}">CVSS ${topRiskCve.severity_score.toFixed(1)}</span>` : ''}
           ${topRiskCve.epss_score != null ? `<span class="badge ${topRiskCve.epss_score >= 0.5 ? 'badge-red' : topRiskCve.epss_score >= 0.1 ? 'badge-yellow' : 'badge-gray'}">EPSS ${(topRiskCve.epss_score*100).toFixed(2)}%</span>` : ''}
+          ${topRiskCve.kev === 1 ? `<span class="badge badge-red">KEV${topRiskCve.kev_date_added ? ' since ' + topRiskCve.kev_date_added : ''}</span>` : ''}
           ${topRiskCve.verdict ? `<span class="badge ${topRiskCve.verdict === 'affected' ? 'badge-red' : topRiskCve.verdict === 'not_affected' ? 'badge-green' : 'badge-yellow'}">${topRiskCve.verdict}</span>` : ''}
         </div>
       </div>
@@ -508,6 +516,7 @@ tr.verdict-not-affected td:first-child { border-left: 3px solid var(--green); }
         <div class="top-cve-scores">
           ${v.severity_score != null ? `<span class="badge ${v.severity_score >= 9 ? 'badge-red' : v.severity_score >= 7 ? 'badge-orange' : v.severity_score >= 4 ? 'badge-yellow' : 'badge-gray'}">CVSS ${v.severity_score.toFixed(1)}</span>` : ''}
           ${v.epss_score != null ? `<span class="badge ${v.epss_score >= 0.5 ? 'badge-red' : v.epss_score >= 0.1 ? 'badge-yellow' : 'badge-gray'}">EPSS ${(v.epss_score*100).toFixed(2)}%</span>` : ''}
+          ${v.kev === 1 ? `<span class="badge badge-red">KEV${v.kev_date_added ? ' since ' + v.kev_date_added : ''}</span>` : ''}
           ${v.verdict ? `<span class="badge ${v.verdict === 'affected' ? 'badge-red' : v.verdict === 'not_affected' ? 'badge-green' : 'badge-yellow'}">${v.verdict}</span>` : ''}
         </div>
       </div>`).join('')}
@@ -532,6 +541,11 @@ tr.verdict-not-affected td:first-child { border-left: 3px solid var(--green); }
         <option value="affected">Affected</option>
         <option value="under_investigation">Under Investigation</option>
         <option value="not_affected">Not Affected</option>
+      </select>
+      <div class="filter-label">KEV:</div>
+      <select id="filterKev">
+        <option value="all">All</option>
+        <option value="kev">Known exploited only (CISA KEV)</option>
       </select>
       <div class="filter-label">Min EPSS:</div>
       <div class="range-group">
@@ -990,6 +1004,7 @@ let vulnSortDir = -1; // -1 = desc
 function renderVulns() {
   const sevFilter = document.getElementById('filterSeverity').value;
   const verdFilter = document.getElementById('filterVerdict').value;
+  const kevFilter = document.getElementById('filterKev').value;
   const epssMin = parseFloat(document.getElementById('filterEpss').value) || 0;
 
   let rows = VULNS.filter(v => {
@@ -1003,6 +1018,7 @@ function renderVulns() {
     if (verdFilter !== 'all') {
       if ((v.verdict ?? '') !== verdFilter) return false;
     }
+    if (kevFilter === 'kev' && v.kev !== 1) return false;
     if ((v.epss_score ?? 0) < epssMin) return false;
     return true;
   });
@@ -1034,7 +1050,7 @@ function renderVulns() {
       ? \`<span class="badge \${riskScore >= 7 ? 'badge-red' : riskScore >= 4 ? 'badge-yellow' : 'badge-gray'}">[Risk: \${riskScore.toFixed(1)}]</span>\`
       : '<span style="color:var(--text-muted)">—</span>';
     return \`<tr class="row-toggle \${rowClass}" onclick="toggleExpand(this, \${JSON.stringify(v).replace(/"/g,'&quot;')})">
-      <td><code style="font-size:0.8rem;color:var(--accent)">\${esc(v.cve_id)}</code></td>
+      <td><code style="font-size:0.8rem;color:var(--accent)">\${esc(v.cve_id)}</code>\${v.kev === 1 ? ' <span class="badge badge-red" title="Listed in CISA KEV since ' + esc(v.kev_date_added ?? '') + '">KEV</span>' : ''}</td>
       <td>\${esc(v.package_name ?? '—')}</td>
       <td><span class="badge badge-gray">\${esc(v.ecosystem ?? '—')}</span></td>
       <td class="\${cvssClass(v.severity_score)}">\${v.severity_score != null ? v.severity_score.toFixed(1) : '—'}</td>
@@ -1111,6 +1127,7 @@ document.querySelectorAll('#vulnTable th.sortable').forEach(th => {
 
 document.getElementById('filterSeverity').addEventListener('change', renderVulns);
 document.getElementById('filterVerdict').addEventListener('change', renderVulns);
+document.getElementById('filterKev').addEventListener('change', renderVulns);
 document.getElementById('filterEpss').addEventListener('input', function() {
   document.getElementById('epssValue').textContent = parseFloat(this.value).toFixed(2);
   renderVulns();
@@ -1314,6 +1331,7 @@ export function register(secCmd: import('commander').Command): void {
       // Query all vulnerability + dep data in one JOIN
       const rawVulns: VulnRow[] = rawDb.all(`
         SELECT v.cve_id, v.severity_score, v.risk_score, v.epss_score, v.epss_percentile,
+               v.kev, v.kev_date_added,
                v.fixed_version, v.summary, v.affected_ranges,
                d.package_name, d.ecosystem, d.resolved_version, d.declared_constraint,
                d.scope, d.license,
