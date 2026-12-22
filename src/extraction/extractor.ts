@@ -810,6 +810,7 @@ function walkTree(
       // Collect call references within this symbol
       collectCallRefs(node, source, id, unresolvedRefs, language);
       if (language === 'java' && (kind === 'method' || kind === 'function')) collectJavaTypeRefs(node, source, id, unresolvedRefs);
+      if (language === 'java' && kind === 'class') collectJavaFieldRefs(node, source, id, unresolvedRefs);
       // Dart: a method's or function's body follows its signature as a sibling: its calls are the
       // function's, and it ends where the body ends
       const dartHolder = language === 'dart' && node.parent?.type === 'method_signature' ? node.parent : node;
@@ -1500,6 +1501,19 @@ function collectJavaTypeRefs(node: any, source: string, sourceId: string, unreso
     for (let i = 0; i < n.namedChildCount; i++) walk(n.namedChild(i));
   };
   walk(node);
+}
+
+/**
+ * Java: the types of a class's own fields (`private final BeanFactory factory;`). Only the fields
+ * directly in the class body: a method's types are the method's own, and a nested class has its own.
+ */
+function collectJavaFieldRefs(node: any, source: string, classId: string, unresolvedRefs: UnresolvedRef[]): void {
+  const body = node.childForFieldName?.('body') ?? null;
+  if (!body) return;
+  for (let i = 0; i < body.namedChildCount; i++) {
+    const member = body.namedChild(i);
+    if (member && member.type === 'field_declaration') collectJavaTypeRefs(member, source, classId, unresolvedRefs);
+  }
 }
 
 function isAsync(node: any): boolean {
