@@ -809,8 +809,8 @@ function walkTree(
 
       // Collect call references within this symbol
       collectCallRefs(node, source, id, unresolvedRefs, language);
-      if ((language === 'java' || language === 'kotlin') && (kind === 'method' || kind === 'function')) collectJvmTypeRefs(node, source, id, unresolvedRefs);
-      if ((language === 'java' || language === 'kotlin') && kind === 'class') collectJvmFieldRefs(node, source, id, unresolvedRefs);
+      if (JVM_LANGUAGES.has(language) && (kind === 'method' || kind === 'function')) collectJvmTypeRefs(node, source, id, unresolvedRefs);
+      if (JVM_LANGUAGES.has(language) && kind === 'class') collectJvmFieldRefs(node, source, id, unresolvedRefs);
       // Dart: a method's or function's body follows its signature as a sibling: its calls are the
       // function's, and it ends where the body ends
       const dartHolder = language === 'dart' && node.parent?.type === 'method_signature' ? node.parent : node;
@@ -1472,12 +1472,15 @@ function isExported(node: any): boolean {
   return false;
 }
 
+/** The languages whose members and types the JVM rules apply to: Java, Kotlin and Scala. */
+const JVM_LANGUAGES = new Set<Language>(['java', 'kotlin', 'scala']);
+
 /**
  * A member a library user can reach. Java: declared `public`. Kotlin: public by default, so a member
  * without a private, internal or protected modifier is public. Other languages: false.
  */
 function isPublicMember(node: any, source: string, language: Language): boolean {
-  if (language !== 'java' && language !== 'kotlin') return false;
+  if (language !== 'java' && language !== 'kotlin' && language !== 'scala') return false;
   let modifiers = '';
   for (let i = 0; i < node.childCount; i++) {
     const child = node.child(i);
@@ -1487,6 +1490,8 @@ function isPublicMember(node: any, source: string, language: Language): boolean 
     }
   }
   if (language === 'java') return /\bpublic\b/.test(modifiers);
+  // Scala has no internal; its default is public, as Kotlin's
+  if (language === 'scala') return !/\b(private|protected)\b/.test(modifiers);
   return !/\b(private|internal|protected)\b/.test(modifiers);
 }
 
@@ -1510,7 +1515,7 @@ function collectJvmTypeRefs(node: any, source: string, sourceId: string, unresol
     }
     if (n.type === 'call_expression') {
       const callee = n.firstNamedChild;
-      if (callee && callee.type === 'simple_identifier') add(source.slice(callee.startIndex, callee.endIndex), callee);
+      if (callee && (callee.type === 'simple_identifier' || callee.type === 'identifier')) add(source.slice(callee.startIndex, callee.endIndex), callee);
     }
     for (let i = 0; i < n.namedChildCount; i++) walk(n.namedChild(i));
   };
@@ -1525,12 +1530,14 @@ function collectJvmTypeRefs(node: any, source: string, sourceId: string, unresol
 function collectJvmFieldRefs(node: any, source: string, classId: string, unresolvedRefs: UnresolvedRef[]): void {
   for (let i = 0; i < node.namedChildCount; i++) {
     const child = node.namedChild(i);
-    if (child.type === 'primary_constructor') {
+    // Kotlin's primary constructor, Scala's class parameters
+    if (child.type === 'primary_constructor' || child.type === 'class_parameters') {
       collectJvmTypeRefs(child, source, classId, unresolvedRefs);
-    } else if (child.type === 'class_body') {
+    } else if (child.type === 'class_body' || child.type === 'template_body') {
       for (let j = 0; j < child.namedChildCount; j++) {
         const member = child.namedChild(j);
-        if (member && (member.type === 'field_declaration' || member.type === 'property_declaration')) {
+        if (member && (member.type === 'field_declaration' || member.type === 'property_declaration'
+          || member.type === 'val_definition' || member.type === 'var_definition')) {
           collectJvmTypeRefs(member, source, classId, unresolvedRefs);
         }
       }

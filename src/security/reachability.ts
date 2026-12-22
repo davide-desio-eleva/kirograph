@@ -110,7 +110,7 @@ export class ReachabilityAnalyzer {
        UNION
        SELECT id FROM nodes WHERE kind = 'function' AND is_exported = 1
        UNION
-       SELECT id FROM nodes WHERE kind IN ('method', 'class', 'function') AND language IN ('java', 'kotlin') AND visibility = 'public'`,
+       SELECT id FROM nodes WHERE kind IN ('method', 'class', 'function') AND language IN ('java', 'kotlin', 'scala') AND visibility = 'public'`,
     );
 
     if (entryPoints.length === 0) {
@@ -312,7 +312,7 @@ export class ReachabilityAnalyzer {
   private usedByJvmCode(rawDb: any, dependencyNodeId: string): boolean {
     return !!rawDb.get(
       `SELECT 1 AS hit FROM edges e JOIN nodes s ON s.id = e.source
-       WHERE e.target = ? AND e.kind IN ('calls', 'references', 'imports') AND s.language IN ('java', 'kotlin') LIMIT 1`,
+       WHERE e.target = ? AND e.kind IN ('calls', 'references', 'imports') AND s.language IN ('java', 'kotlin', 'scala') LIMIT 1`,
       [dependencyNodeId],
     );
   }
