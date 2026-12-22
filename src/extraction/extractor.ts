@@ -773,7 +773,7 @@ function walkTree(
     const name = specName ?? extractName(node, source, language, kind);
     if (name) {
       const id = makeNodeId(filePath, kind, name, node.startPosition.row + 1);
-      const visibility = extractVisibility(node, source, language) ?? (isJavaPublic(node, source, language) ? 'public' : undefined);
+      const visibility = extractVisibility(node, source, language) ?? (isPublicMember(node, source, language) ? 'public' : undefined);
       const graphNode: Node = {
         id,
         kind,
@@ -809,8 +809,8 @@ function walkTree(
 
       // Collect call references within this symbol
       collectCallRefs(node, source, id, unresolvedRefs, language);
-      if (language === 'java' && (kind === 'method' || kind === 'function')) collectJavaTypeRefs(node, source, id, unresolvedRefs);
-      if (language === 'java' && kind === 'class') collectJavaFieldRefs(node, source, id, unresolvedRefs);
+      if ((language === 'java' || language === 'kotlin') && (kind === 'method' || kind === 'function')) collectJvmTypeRefs(node, source, id, unresolvedRefs);
+      if ((language === 'java' || language === 'kotlin') && kind === 'class') collectJvmFieldRefs(node, source, id, unresolvedRefs);
       // Dart: a method's or function's body follows its signature as a sibling: its calls are the
       // function's, and it ends where the body ends
       const dartHolder = language === 'dart' && node.parent?.type === 'method_signature' ? node.parent : node;
@@ -1472,31 +1472,45 @@ function isExported(node: any): boolean {
   return false;
 }
 
-/** A Java member declared `public`: part of the package API, so an entry point for reachability. */
-function isJavaPublic(node: any, source: string, language: Language): boolean {
-  if (language !== 'java') return false;
+/**
+ * A member a library user can reach. Java: declared `public`. Kotlin: public by default, so a member
+ * without a private, internal or protected modifier is public. Other languages: false.
+ */
+function isPublicMember(node: any, source: string, language: Language): boolean {
+  if (language !== 'java' && language !== 'kotlin') return false;
+  let modifiers = '';
   for (let i = 0; i < node.childCount; i++) {
     const child = node.child(i);
-    if (child.type === 'modifiers') return /\bpublic\b/.test(source.slice(child.startIndex, child.endIndex));
+    if (child.type === 'modifiers') {
+      modifiers = source.slice(child.startIndex, child.endIndex);
+      break;
+    }
   }
-  return false;
+  if (language === 'java') return /\bpublic\b/.test(modifiers);
+  return !/\b(private|internal|protected)\b/.test(modifiers);
 }
 
 /**
- * Java: the type names a method uses (return and parameter types, `new X()`, local variable types).
- * The integrator links each name to the import of the same simple name in the file, which is how a
- * method reaches a dependency. Left unresolved on purpose: a type outside the project stays a reference.
+ * Java and Kotlin: the type names a symbol uses (return and parameter types, `new X()`, local variable
+ * types) and, in Kotlin, the names it calls (`X()`). The integrator links each name to the import of the
+ * same simple name in the file, which is how a symbol reaches a dependency. Left unresolved on purpose:
+ * a name outside the project stays a reference.
  */
-function collectJavaTypeRefs(node: any, source: string, sourceId: string, unresolvedRefs: UnresolvedRef[]): void {
+function collectJvmTypeRefs(node: any, source: string, sourceId: string, unresolvedRefs: UnresolvedRef[]): void {
   const seen = new Set<string>();
+  const add = (name: string, at: any): void => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    unresolvedRefs.push({ sourceId, refName: name, refKind: 'reference', line: at.startPosition.row + 1, column: at.startPosition.column });
+  };
   const walk = (n: any): void => {
     if (n.type === 'type_identifier') {
-      const name = source.slice(n.startIndex, n.endIndex);
-      if (!seen.has(name)) {
-        seen.add(name);
-        unresolvedRefs.push({ sourceId, refName: name, refKind: 'reference', line: n.startPosition.row + 1, column: n.startPosition.column });
-      }
+      add(source.slice(n.startIndex, n.endIndex), n);
       return;
+    }
+    if (n.type === 'call_expression') {
+      const callee = n.firstNamedChild;
+      if (callee && callee.type === 'simple_identifier') add(source.slice(callee.startIndex, callee.endIndex), callee);
     }
     for (let i = 0; i < n.namedChildCount; i++) walk(n.namedChild(i));
   };
@@ -1504,15 +1518,23 @@ function collectJavaTypeRefs(node: any, source: string, sourceId: string, unreso
 }
 
 /**
- * Java: the types of a class's own fields (`private final BeanFactory factory;`). Only the fields
- * directly in the class body: a method's types are the method's own, and a nested class has its own.
+ * Java and Kotlin: the types of a class's own fields (Java `private final BeanFactory factory;`; Kotlin
+ * `private val factory: BeanFactory` in the body or in the primary constructor). Only the class's own
+ * members: a method's types are the method's own, and a nested class has its own.
  */
-function collectJavaFieldRefs(node: any, source: string, classId: string, unresolvedRefs: UnresolvedRef[]): void {
-  const body = node.childForFieldName?.('body') ?? null;
-  if (!body) return;
-  for (let i = 0; i < body.namedChildCount; i++) {
-    const member = body.namedChild(i);
-    if (member && member.type === 'field_declaration') collectJavaTypeRefs(member, source, classId, unresolvedRefs);
+function collectJvmFieldRefs(node: any, source: string, classId: string, unresolvedRefs: UnresolvedRef[]): void {
+  for (let i = 0; i < node.namedChildCount; i++) {
+    const child = node.namedChild(i);
+    if (child.type === 'primary_constructor') {
+      collectJvmTypeRefs(child, source, classId, unresolvedRefs);
+    } else if (child.type === 'class_body') {
+      for (let j = 0; j < child.namedChildCount; j++) {
+        const member = child.namedChild(j);
+        if (member && (member.type === 'field_declaration' || member.type === 'property_declaration')) {
+          collectJvmTypeRefs(member, source, classId, unresolvedRefs);
+        }
+      }
+    }
   }
 }
 

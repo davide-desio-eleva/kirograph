@@ -383,7 +383,7 @@ export class DependencyGraphIntegrator {
     const javaImportsByName = new Map<string, Array<string>>(); // "file::simpleName" → import node IDs
     const javaFiles = new Set<string>();
     for (const importNode of importNodes) {
-      if (!importNode.filePath.endsWith('.java')) continue;
+      if (importNode.language !== 'java' && importNode.language !== 'kotlin') continue;
       const simple = importNode.name.split('.').pop() ?? '';
       if (!simple || simple === '*') continue;
       javaFiles.add(importNode.filePath);

@@ -133,3 +133,58 @@ describe('Java extraction for reachability', () => {
     }
   });
 });
+
+const kotlinService = (modifier: string) => `import org.springframework.beans.factory.BeanFactory
+import org.springframework.beans.factory.support.DefaultListableBeanFactory
+
+class Service {
+    ${modifier}fun make(): BeanFactory {
+        return DefaultListableBeanFactory()
+    }
+}
+`;
+
+const kotlinHolder = (classModifier: string) => `import org.springframework.beans.factory.BeanFactory
+
+${classModifier}class Holder(private val factory: BeanFactory)
+`;
+
+describe('Kotlin reachability through Kotlin sources', () => {
+  it('is affected when a public-by-default function uses the dependency', async () => {
+    expect(await verdictFor({ 'Service.kt': kotlinService('') })).toBe('affected');
+  });
+
+  it('is under_investigation when the only use is in a private function', async () => {
+    expect(await verdictFor({ 'Service.kt': kotlinService('private ') })).toBe('under_investigation');
+  });
+
+  it('is affected when a public class keeps the dependency in its primary constructor', async () => {
+    expect(await verdictFor({ 'Holder.kt': kotlinHolder('') })).toBe('affected');
+  });
+
+  it('is under_investigation when the class holding it is private', async () => {
+    expect(await verdictFor({ 'Holder.kt': kotlinHolder('private ') })).toBe('under_investigation');
+  });
+});
+
+describe('Kotlin extraction for reachability', () => {
+  it('makes members public by default, and records the types and calls of a function', async () => {
+    const { extractFile } = await import('../../src/extraction/extractor');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-kt-extract-'));
+    try {
+      const file = path.join(dir, 'Service.kt');
+      fs.writeFileSync(file, kotlinService(''));
+      const result = await extractFile(file, dir, fs.readFileSync(file, 'utf8'));
+      const make = result!.nodes.find(n => n.name === 'make')!;
+      expect(make.visibility).toBe('public');
+      const refs = result!.unresolvedRefs.filter(r => r.sourceId === make.id).map(r => r.refName);
+      expect(refs).toEqual(expect.arrayContaining(['BeanFactory', 'DefaultListableBeanFactory']));
+
+      fs.writeFileSync(file, kotlinService('private '));
+      const hidden = await extractFile(file, dir, fs.readFileSync(file, 'utf8'));
+      expect(hidden!.nodes.find(n => n.name === 'make')!.visibility).toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
