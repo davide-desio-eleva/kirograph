@@ -909,12 +909,12 @@ before starting work. Use it to save knowledge that should survive context reset
 ## Security
 
 KiroGraph scans dependency manifests across 14 ecosystems for known vulnerabilities, performs
-call-graph reachability analysis, tracks exploitation probability (EPSS), checks license
-compliance, and monitors dependency staleness.
+call-graph reachability analysis, tracks exploitation probability (EPSS) and CISA KEV (CVEs known
+to be exploited), checks license compliance, and monitors dependency staleness.
 
 **Available tools:**
 - \`kirograph_security\` — overview: dep count, CVE count, verdict breakdown, stale warnings
-- \`kirograph_vulns\` — list CVEs with severity, EPSS score, reachability verdict, fix suggestion
+- \`kirograph_vulns\` — list CVEs with severity, EPSS score, KEV status, reachability verdict, fix suggestion
 - \`kirograph_reachability\` — deep-dive: call paths, entry points, affected layers for one CVE or package
 - \`kirograph_licenses\` — list dependency licenses; flag policy violations (deny/warn by SPDX pattern)
 - \`kirograph_staleness\` — identify outdated dependencies (staleness score 0.0–1.0)
@@ -932,6 +932,9 @@ compliance, and monitors dependency staleness.
 - \`affected\` — a call path exists from an entry point to the vulnerable code. Act on this.
 - \`not_affected\` — no reachable path found, no unresolved imports. Strong signal: likely safe.
 - \`under_investigation\` — traversal hit unresolved symbols (dynamic dispatch, reflection). Treat with caution.
+- \`under_investigation\` with reason \`non_public_use\` (Java) — the dependency is used, but only from non-public code, which frameworks may call by reflection. Check before dismissing it.
+
+**KEV** (shown as \`[KEV]\` by \`kirograph_vulns\`): the CVE is listed in CISA's Known Exploited Vulnerabilities catalog, so it is exploited in the wild. Patch it first, whatever its EPSS or CVSS.
 
 **Interpreting EPSS scores** (shown by \`kirograph_vulns\`):
 - \`>= 0.5\` — actively exploited or very likely to be. Patch immediately regardless of CVSS.
@@ -940,7 +943,7 @@ compliance, and monitors dependency staleness.
 
 **Recommended workflow:**
 1. \`kirograph_security\` — get the big picture before diving in
-2. \`kirograph_vulns --verdict affected\` — focus only on confirmed reachable CVEs
+2. \`kirograph_vulns --verdict affected\` — focus only on confirmed reachable CVEs; \`kirograph_vulns --kev\` — the CVEs known to be exploited
 3. For each high-EPSS or high-CVSS result: \`kirograph_reachability <cve>\` to see exact call paths
 4. \`kirograph_licenses --policy\` — check for license violations before shipping
 5. \`kirograph_staleness --threshold 0.5\` — flag severely outdated dependencies
