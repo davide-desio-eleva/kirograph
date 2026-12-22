@@ -445,6 +445,7 @@ kirograph security --fail-on affected      # Exit 1 if any affected CVEs (for CI
 kirograph vulns --severity critical        # Filter by severity
 kirograph vulns --verdict affected         # Filter by reachability verdict
 kirograph vulns --epss 0.5                 # Filter by EPSS exploitation probability &gt;= 0.5
+kirograph vulns --kev                      # Only CVEs listed in CISA KEV (known exploited)
 kirograph vulns --sort risk|cvss|epss|name # Sort order (default: risk)
 kirograph vulns --stale                    # Show staleness score alongside each CVE
 kirograph vulns --group-by workspace       # Group by source manifest directory (monorepos)
@@ -460,6 +461,7 @@ kirograph vulns --add CVE-2024-1234 --package lodash --version 4.17.20  # Regist
         <tr><td><code>--severity &lt;level&gt;</code></td><td>Filter: <code>critical</code>, <code>high</code>, <code>medium</code>, <code>low</code></td></tr>
         <tr><td><code>--verdict &lt;verdict&gt;</code></td><td>Filter: <code>affected</code>, <code>not_affected</code>, <code>under_investigation</code></td></tr>
         <tr><td><code>--epss &lt;threshold&gt;</code></td><td>Filter by EPSS exploitation probability &gt;= threshold (0.0–1.0)</td></tr>
+        <tr><td><code>--kev</code></td><td>Show only the vulnerabilities listed in CISA KEV (known to be exploited); each is tagged <code>[KEV]</code></td></tr>
         <tr><td><code>--stale</code></td><td>Show staleness score of the dependency alongside each CVE</td></tr>
         <tr><td><code>--refresh</code></td><td>Trigger fresh enrichment from configured databases before listing</td></tr>
         <tr><td><code>--add &lt;cveId&gt;</code></td><td>Manually register a CVE (requires <code>--package</code> and <code>--version</code>)</td></tr>

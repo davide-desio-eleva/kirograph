@@ -596,6 +596,7 @@ List vulnerabilities with filtering by severity and reachability verdict. Includ
 |-----------|------|---------|-------------|
 | `severity` | string | - | Filter: `critical`, `high`, `medium`, `low` |
 | `verdict` | string | - | Filter: `affected`, `not_affected`, `under_investigation` |
+| `kev` | boolean | false | Only CVEs listed in CISA KEV (known to be exploited); each is tagged `[KEV]` |
 | `limit` | number | 20 | Max results |
 | `refresh` | boolean | false | Trigger fresh enrichment from configured databases before listing |
 | `projectPath` | string | cwd | Project root path |

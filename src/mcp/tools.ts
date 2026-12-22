@@ -1372,6 +1372,7 @@ export const tools: ToolDefinition[] = [
       properties: {
         severity: { type: 'string', description: 'Filter by severity level', enum: ['critical', 'high', 'medium', 'low'] },
         verdict: { type: 'string', description: 'Filter by reachability verdict', enum: ['affected', 'not_affected', 'under_investigation'] },
+        kev: { type: 'boolean', description: 'Only CVEs listed in CISA KEV (known to be exploited)' },
         limit: { type: 'number', description: 'Max results (default: 20)', default: 20 },
         refresh: { type: 'boolean', description: 'Trigger fresh vulnerability enrichment before listing (default: false)', default: false },
         projectPath: { type: 'string' },

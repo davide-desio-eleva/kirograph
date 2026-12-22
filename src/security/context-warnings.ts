@@ -13,6 +13,8 @@ export interface SecurityWarning {
   severityScore: number | null;
   epssScore: number | null;      // exploitation probability 0.0–1.0
   epssPercentile: number | null; // percentile rank among all CVEs
+  kev: boolean;                  // listed in CISA KEV (known to be exploited)
+  kevDateAdded: string | null;   // date CISA added it to KEV (YYYY-MM-DD)
   packageName: string;
   ecosystem: string;
   fixedVersion: string | null;
@@ -46,6 +48,8 @@ export function getSecurityWarningsForNodes(rawDb: any, nodeIds: string[]): Secu
         v.severity_score,
         v.epss_score,
         v.epss_percentile,
+        v.kev,
+        v.kev_date_added,
         v.fixed_version,
         d.package_name,
         d.ecosystem,
@@ -61,6 +65,8 @@ export function getSecurityWarningsForNodes(rawDb: any, nodeIds: string[]): Secu
       severity_score: number | null;
       epss_score: number | null;
       epss_percentile: number | null;
+      kev: number | null;
+      kev_date_added: string | null;
       fixed_version: string | null;
       package_name: string;
       ecosystem: string;
@@ -103,6 +109,8 @@ export function getSecurityWarningsForNodes(rawDb: any, nodeIds: string[]): Secu
           severityScore: row.severity_score,
           epssScore: row.epss_score,
           epssPercentile: row.epss_percentile,
+          kev: row.kev === 1,
+          kevDateAdded: row.kev_date_added,
           packageName: row.package_name,
           ecosystem: row.ecosystem,
           fixedVersion: row.fixed_version,
@@ -111,8 +119,9 @@ export function getSecurityWarningsForNodes(rawDb: any, nodeIds: string[]): Secu
       }
     }
 
-    // Sort by risk: EPSS first (actual exploitation probability), then CVSS severity
+    // Sort by risk: KEV first (known exploited), then EPSS (exploitation probability), then CVSS severity
     warnings.sort((a, b) => {
+      if (a.kev !== b.kev) return a.kev ? -1 : 1;
       const epssA = a.epssScore ?? 0;
       const epssB = b.epssScore ?? 0;
       if (epssA !== epssB) return epssB - epssA;
@@ -157,7 +166,8 @@ export function formatSecurityWarnings(warnings: SecurityWarning[], nodeNames: M
       ? ` — reaches via: ${entryPointNames.join(', ')}`
       : '';
 
-    lines.push(`- **${w.cveId}**${scores}: ${w.packageName} (${w.ecosystem})${entryPointStr}`);
+    const kevTag = w.kev ? ` **[KEV${w.kevDateAdded ? ` since ${w.kevDateAdded}` : ''}]**` : '';
+    lines.push(`- **${w.cveId}**${kevTag}${scores}: ${w.packageName} (${w.ecosystem})${entryPointStr}`);
 
     const fix = formatFixSuggestion(w.ecosystem, w.packageName, w.fixedVersion);
     if (fix) lines.push(`  ${fix}`);

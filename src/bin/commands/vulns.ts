@@ -36,6 +36,7 @@ export function register(program: Command): void {
     .option('--verdict <verdict>', 'Filter by verdict: affected, not_affected, under_investigation')
     .option('--refresh', 'Trigger fresh vulnerability enrichment before listing')
     .option('--epss <threshold>', 'Filter by EPSS score (e.g. 0.5 shows only vulns with EPSS >= 0.5)')
+    .option('--kev', 'Show only the vulnerabilities listed in CISA KEV (known to be exploited)')
     .option('--stale', 'Show staleness score of the affected dependency alongside each CVE')
     .option('--sort <key>', 'Sort results by: risk (default), cvss, epss, name')
     .option('--add <cveId>', 'Manually register a CVE')
@@ -48,6 +49,7 @@ export function register(program: Command): void {
       verdict?: string;
       refresh?: boolean;
       epss?: string;
+      kev?: boolean;
       stale?: boolean;
       sort?: string;
       add?: string;
@@ -176,7 +178,7 @@ export function register(program: Command): void {
       let query = `
         SELECT
           v.node_id, v.cve_id, v.severity_score, v.fixed_version, v.summary, v.source_database,
-          v.epss_score, v.epss_percentile, v.risk_score,
+          v.epss_score, v.epss_percentile, v.risk_score, v.kev, v.kev_date_added,
           d.package_name, d.ecosystem, d.resolved_version, d.declared_constraint,
           d.staleness_score,
           r.verdict${selectSourceManifests}
@@ -231,6 +233,11 @@ export function register(program: Command): void {
         params.push(epssThreshold);
       }
 
+      // Apply KEV filter: only the CVEs CISA lists as exploited
+      if (opts.kev) {
+        query += ` AND v.kev = 1`;
+      }
+
       // Resolve sort order
       const sortKey = opts.sort?.toLowerCase() ?? 'risk';
       const validSortKeys = ['risk', 'cvss', 'epss', 'name'];
@@ -255,6 +262,8 @@ export function register(program: Command): void {
         epss_score: number | null;
         epss_percentile: number | null;
         risk_score: number | null;
+        kev: number | null;
+        kev_date_added: string | null;
         package_name: string | null;
         ecosystem: string | null;
         resolved_version: string | null;
@@ -364,6 +373,9 @@ export function register(program: Command): void {
           epssBadge = `  ${epssColor}${dim}[EPSS: ${scoreStr} / ${pctStr}]${reset}`;
         }
 
+        // KEV badge: the CVE is known to be exploited (CISA KEV)
+        const kevBadge = row.kev === 1 ? `  \x1b[31m${bold}[KEV]${reset}` : '';
+
         // Risk score badge
         let riskBadge = '';
         if (row.risk_score != null) {
@@ -371,7 +383,7 @@ export function register(program: Command): void {
           riskBadge = `  ${riskColor}[Risk: ${row.risk_score.toFixed(1)}]${reset}`;
         }
 
-        console.log(`${indent}${severityColor}${severityLabel}${reset}  ${violet}${bold}${row.cve_id}${reset}  ${dim}${pkg}${reset}  [${verdictColor}${verdictLabel}${reset}]${epssBadge}${riskBadge}`);
+        console.log(`${indent}${severityColor}${severityLabel}${reset}  ${violet}${bold}${row.cve_id}${reset}  ${dim}${pkg}${reset}  [${verdictColor}${verdictLabel}${reset}]${epssBadge}${kevBadge}${riskBadge}`);
 
         if (row.summary && row.summary !== 'Manually registered') {
           const truncated = row.summary.length > 100 ? row.summary.slice(0, 100) + '…' : row.summary;

@@ -308,6 +308,7 @@ kirograph vulns --add CVE-2024-1234 --package lodash --version 4.17.20  # Regist
 | `--severity <level>` | Filter: `critical`, `high`, `medium`, `low` |
 | `--verdict <verdict>` | Filter: `affected`, `not_affected`, `under_investigation` |
 | `--epss <threshold>` | Filter by EPSS exploitation probability >= threshold (0.0–1.0) |
+| `--kev` | Show only the vulnerabilities listed in CISA KEV (known to be exploited) |
 | `--stale` | Show staleness score of the dependency alongside each CVE |
 | `--refresh` | Trigger fresh enrichment from configured databases before listing |
 | `--add <cveId>` | Manually register a CVE (requires `--package` and `--version`) |

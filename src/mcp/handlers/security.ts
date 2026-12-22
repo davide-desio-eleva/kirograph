@@ -122,7 +122,7 @@ export async function handleSecurity(toolName: string, args: Record<string, unkn
       let query = `
         SELECT
           v.node_id, v.cve_id, v.severity_score, v.fixed_version, v.summary,
-          v.epss_score, v.epss_percentile, v.risk_score,
+          v.epss_score, v.epss_percentile, v.risk_score, v.kev,
           d.package_name, d.ecosystem, d.resolved_version, d.declared_constraint,
           r.verdict
         FROM sec_vulnerabilities v
@@ -157,6 +157,11 @@ export async function handleSecurity(toolName: string, args: Record<string, unkn
         params.push(args.verdict);
       }
 
+      // KEV filter: only the CVEs CISA lists as exploited
+      if (args.kev === true) {
+        query += ` AND v.kev = 1`;
+      }
+
       const limit = clampLimit(args.limit as number | undefined, 20);
       query += ` ORDER BY v.risk_score DESC NULLS LAST LIMIT ?`;
       params.push(limit);
@@ -170,6 +175,7 @@ export async function handleSecurity(toolName: string, args: Record<string, unkn
         epss_score: number | null;
         epss_percentile: number | null;
         risk_score: number | null;
+        kev: number | null;
         package_name: string | null;
         ecosystem: string | null;
         resolved_version: string | null;
@@ -226,10 +232,11 @@ export async function handleSecurity(toolName: string, args: Record<string, unkn
         const epssNote = row.epss_score != null
           ? ` [EPSS: ${row.epss_score.toFixed(2)}]`
           : '';
+        const kevNote = row.kev === 1 ? ' [KEV]' : '';
         const riskNote = row.risk_score != null
           ? ` [Risk: ${row.risk_score.toFixed(1)}]`
           : '';
-        lines.push(`${severityLabel}  ${row.cve_id}  ${pkg}  [${verdictLabel}]${epssNote}${riskNote}`);
+        lines.push(`${severityLabel}  ${row.cve_id}  ${pkg}  [${verdictLabel}]${epssNote}${kevNote}${riskNote}`);
 
         if (row.summary && row.summary !== 'Manually registered') {
           const truncSummary = row.summary.length > 120 ? row.summary.slice(0, 120) + '…' : row.summary;

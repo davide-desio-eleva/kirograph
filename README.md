@@ -120,7 +120,7 @@ All Kiro integration files are written to `.kiro/`. Restart Kiro IDE, or switch 
 | [MCP Tools](docs/guide/mcp-tools.md) | Full reference for all MCP tools |
 | [CLI Reference](docs/guide/cli.md) | All CLI commands with examples |
 | [Configuration](docs/guide/configuration.md) | Config fields, semantic engines, architecture analysis |
-| [Security](docs/guide/security.md) | Full SCA+: 14 ecosystems, EPSS, reachability, attack surface, secrets, SAST-lite, AST pattern matching (opt-in), supply chain, SBOM/VEX/SARIF |
+| [Security](docs/guide/security.md) | Full SCA+: 14 ecosystems, EPSS, CISA KEV, reachability, attack surface, secrets, SAST-lite, AST pattern matching (opt-in), supply chain, SBOM/VEX/SARIF |
 | [Languages & Frameworks](docs/guide/languages.md) | Supported languages, frameworks, and detection |
 | [Changelog](CHANGELOG.md) | Release history |
 | [Contributing](CONTRIBUTING.md) | How to contribute |
