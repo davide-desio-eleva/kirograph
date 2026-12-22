@@ -265,7 +265,11 @@ function useFakeJarHome(): void {
     const src = path.join(fakeHome, 'src', 'org', 'springframework', 'beans', 'factory');
     fs.mkdirSync(src, { recursive: true });
     fs.writeFileSync(path.join(src, 'UtilsKt.java'), 'package org.springframework.beans.factory;\npublic class UtilsKt {\n  public static void helperFn() {}\n  static void hidden() {}\n}\n');
-    execFileSync('javac', ['-d', classes, path.join(src, 'UtilsKt.java')]);
+    // A Scala package object with an implicit conversion: a one-parameter def returning RichBean. Named
+    // package$, the class file a Scala package object compiles to.
+    fs.writeFileSync(path.join(src, 'RichBean.java'), 'package org.springframework.beans.factory;\npublic class RichBean {\n  public void doThing() {}\n  void hiddenThing() {}\n}\n');
+    fs.writeFileSync(path.join(src, 'package$.java'), 'package org.springframework.beans.factory;\npublic class package$ {\n  public static RichBean RichBean(Object x) { return new RichBean(); }\n}\n');
+    execFileSync('javac', ['-d', classes, path.join(src, 'UtilsKt.java'), path.join(src, 'RichBean.java'), path.join(src, 'package$.java')]);
     fs.mkdirSync(jarDir, { recursive: true });
     execFileSync('zip', ['-qr', path.join(jarDir, 'spring-beans-5.3.17.jar'), 'org'], { cwd: classes });
     process.env.HOME = fakeHome;
@@ -378,5 +382,57 @@ fun make() {
 }
 `;
     expect(await verdictFor({ 'Service.kt': src })).not.toBe('affected');
+  });
+});
+
+describe('Scala implicit conversions', () => {
+  useFakeJarHome();
+
+  it('a member call links to a wildcard import of the package whose conversion gives its class', async () => {
+    const src = `import org.springframework.beans.factory._
+
+class Service {
+  def make(x: Any): Unit = x.doThing()
+}
+`;
+    expect(await verdictFor({ 'Service.scala': src })).toBe('affected');
+  });
+
+  it('a member call links to an explicit import of the converted class', async () => {
+    const src = `import org.springframework.beans.factory.RichBean
+
+class Service {
+  def make(x: Any): Unit = x.doThing()
+}
+`;
+    expect(await verdictFor({ 'Service.scala': src })).toBe('affected');
+  });
+
+  it('a member that the converted class does not have links to nothing', async () => {
+    const src = `import org.springframework.beans.factory._
+
+class Service {
+  def make(x: Any): Unit = x.somethingElse()
+}
+`;
+    expect(await verdictFor({ 'Service.scala': src })).not.toBe('affected');
+  });
+
+  it('a private member of the converted class is not reached', async () => {
+    const src = `import org.springframework.beans.factory._
+
+class Service {
+  def make(x: Any): Unit = x.hiddenThing()
+}
+`;
+    expect(await verdictFor({ 'Service.scala': src })).not.toBe('affected');
+  });
+
+  it('without the import, a member call reaches nothing', async () => {
+    const src = `class Service {
+  def make(x: Any): Unit = x.doThing()
+}
+`;
+    expect(await verdictFor({ 'Service.scala': src })).not.toBe('affected');
   });
 });

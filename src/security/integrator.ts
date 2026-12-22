@@ -307,9 +307,16 @@ export function downloadMavenJar(groupId: string, artifactId: string, version: s
  * The public method names of a class file (its constant pool, then its methods). Kotlin's top-level
  * functions and Scala's package-object defs are methods of the facade classes read here.
  */
-export function classMethodNames(bytes: Buffer): Set<string> {
-  const names = new Set<string>();
-  if (bytes.length < 10 || bytes.readUInt32BE(0) !== 0xcafebabe) return names;
+export interface ClassMethod {
+  name: string;
+  access: number;
+  descriptor: string;
+}
+
+/** The methods of a class file: name, access flags and descriptor (`(I)V`). */
+export function classMethods(bytes: Buffer): ClassMethod[] {
+  const methods: ClassMethod[] = [];
+  if (bytes.length < 10 || bytes.readUInt32BE(0) !== 0xcafebabe) return methods;
   const count = bytes.readUInt16BE(8);
   const utf8 = new Map<number, string>();
   let p = 10;
@@ -328,7 +335,7 @@ export function classMethodNames(bytes: Buffer): Set<string> {
       case 7: case 8: case 16: case 19: case 20: p += 2; break;
       case 15: p += 3; break;
       case 9: case 10: case 11: case 12: case 17: case 18: p += 4; break;
-      default: return names; // an unknown constant: not a class file this reads
+      default: return methods; // an unknown constant: not a class file this reads
     }
   }
   p += 6; // access flags, this class, super class
@@ -339,14 +346,27 @@ export function classMethodNames(bytes: Buffer): Set<string> {
     p += 6;
     p = skipAttributes(bytes, p);
   }
-  const methods = bytes.readUInt16BE(p);
+  const count2 = bytes.readUInt16BE(p);
   p += 2;
-  for (let m = 0; m < methods; m++) {
+  for (let m = 0; m < count2; m++) {
     const access = bytes.readUInt16BE(p);
-    const name = utf8.get(bytes.readUInt16BE(p + 2));
+    const name = utf8.get(bytes.readUInt16BE(p + 2)) ?? '';
+    const descriptor = utf8.get(bytes.readUInt16BE(p + 4)) ?? '';
     p += 6;
     p = skipAttributes(bytes, p);
-    if (name && !name.startsWith('<') && (access & 0x0001) !== 0) names.add(name);
+    methods.push({ name, access, descriptor });
+  }
+  return methods;
+}
+
+/**
+ * The public method names of a class file: the public methods of a Kotlin facade (its top-level functions)
+ * and of a Scala package object (its defs).
+ */
+export function classMethodNames(bytes: Buffer): Set<string> {
+  const names = new Set<string>();
+  for (const m of classMethods(bytes)) {
+    if (!m.name.startsWith('<') && (m.access & 0x0001) !== 0) names.add(m.name);
   }
   return names;
 }
@@ -356,6 +376,60 @@ function skipAttributes(bytes: Buffer, p: number): number {
   p += 2;
   for (let a = 0; a < count; a++) p += 6 + bytes.readUInt32BE(p + 2);
   return p;
+}
+
+/** The parameter types of a method descriptor: `(ILjava/lang/String;)V` gives `I` and `Ljava/lang/String;`. */
+export function descriptorParams(descriptor: string): string[] {
+  const params: string[] = [];
+  let i = 1;
+  while (i < descriptor.length && descriptor[i] !== ')') {
+    const start = i;
+    while (descriptor[i] === '[') i++;
+    i = descriptor[i] === 'L' ? descriptor.indexOf(';', i) + 1 : i + 1;
+    params.push(descriptor.slice(start, i));
+  }
+  return params;
+}
+
+function readClassBytes(jar: string, className: string): Buffer | null {
+  try {
+    return execFileSync('unzip', ['-p', jar, className.split('.').join('/') + '.class'], { maxBuffer: 64 * 1024 * 1024 });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The Scala implicit conversions of a package, with the public instance methods of the class each gives.
+ * A conversion is a one-parameter def of the package object that returns a class of the package:
+ * `implicit class RichX(x: X)` and `implicit def toRichX(x: X): RichX` both are. Their parameter's type is not
+ * needed: which conversion applies depends on the type of the value, which is not known here.
+ */
+export function scalaConversions(info: JarInfo, pkg: string): Map<string, Set<string>> {
+  const targets = new Set<string>();
+  for (const className of [`${pkg}.package`, `${pkg}.package$`]) {
+    if (!info.classes.has(className)) continue;
+    const bytes = readClassBytes(info.jar, className);
+    if (!bytes) continue;
+    for (const m of classMethods(bytes)) {
+      if ((m.access & 0x0001) === 0 || m.name.startsWith('<')) continue;
+      if (descriptorParams(m.descriptor).length !== 1) continue;
+      const ret = m.descriptor.slice(m.descriptor.indexOf(')') + 1);
+      if (!ret.startsWith('L') || !ret.endsWith(';')) continue;
+      const target = ret.slice(1, -1).replace(/\//g, '.');
+      if (target.slice(0, target.lastIndexOf('.')) === pkg && info.classes.has(target)) targets.add(target);
+    }
+  }
+  const result = new Map<string, Set<string>>();
+  for (const target of targets) {
+    const bytes = readClassBytes(info.jar, target);
+    if (!bytes) continue;
+    const methods = classMethods(bytes)
+      .filter(m => (m.access & 0x0001) !== 0 && (m.access & 0x0008) === 0 && !m.name.startsWith('<'))
+      .map(m => m.name);
+    result.set(target, new Set(methods));
+  }
+  return result;
 }
 
 /**
@@ -629,6 +703,52 @@ export class DependencyGraphIntegrator {
           const key = `${ref.source_id}→${w.importId}`;
           if (createdJavaEdges.has(key)) continue;
           this.db.insertEdge({ source: ref.source_id, target: w.importId, kind: 'references', confidence: 'inferred', confidenceScore: 0.8 });
+          createdJavaEdges.add(key);
+        }
+      }
+    }
+
+    // ── Step 1d: Scala implicit conversions → the members a file calls on other values ────
+    // `x.doThing` compiles through an implicit conversion of the package the file imports, when the conversion
+    // gives a class with `doThing`. The type of `x` is not known here, so a member name links to the import
+    // of any package whose conversions give a class with that name. Approximate: it can link a name that
+    // another value has, which makes the verdict more conservative, not less.
+    const conversionImports: Array<{ importId: string; filePath: string; names: Set<string> }> = [];
+    const conversionCache = new Map<string, Map<string, Set<string>>>();
+    for (const importNode of importNodes) {
+      if (importNode.language !== 'scala') continue;
+      const name = importNode.name;
+      let pkg: string;
+      let only: string | null = null; // an explicit import of one class: only its conversions come into scope
+      const wildcardPkg = jvmWildcardPackage(name);
+      if (wildcardPkg) pkg = wildcardPkg;
+      else if (!name.includes('{') && name.includes('.')) {
+        pkg = name.slice(0, name.lastIndexOf('.'));
+        only = name;
+      } else continue;
+      const depId = this.matchImportToDependency(name, depByName, mavenPackages);
+      const info = depId ? mavenJars.get(depId) : undefined;
+      if (!depId || !info) continue;
+      const key = `${depId}|${pkg}`;
+      if (!conversionCache.has(key)) conversionCache.set(key, scalaConversions(info, pkg));
+      const names = new Set<string>();
+      for (const [target, methods] of conversionCache.get(key)!) {
+        if (only && target !== only) continue;
+        for (const m of methods) names.add(m);
+      }
+      if (names.size > 0) conversionImports.push({ importId: importNode.id, filePath: importNode.filePath, names });
+    }
+    for (const file of new Set(conversionImports.map(c => c.filePath))) {
+      const refs = rawDb.all(
+        `SELECT source_id, ref_name FROM unresolved_refs WHERE file_path = ? AND ref_kind = 'reference'`,
+        [file],
+      ) as Array<{ source_id: string; ref_name: string }>;
+      for (const c of conversionImports.filter(x => x.filePath === file)) {
+        for (const ref of refs) {
+          if (!c.names.has(ref.ref_name)) continue;
+          const key = `${ref.source_id}→${c.importId}`;
+          if (createdJavaEdges.has(key)) continue;
+          this.db.insertEdge({ source: ref.source_id, target: c.importId, kind: 'references', confidence: 'inferred', confidenceScore: 0.6 });
           createdJavaEdges.add(key);
         }
       }
