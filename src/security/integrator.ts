@@ -252,13 +252,230 @@ export function jvmImportLocalNames(name: string): string[] {
  * The packages of the classes in a jar listing (`unzip -Z1` output): `org/apache/catalina/startup/Tomcat.class`
  * is in `org.apache.catalina.startup`. Resources and META-INF are not code, so they are skipped.
  */
+/** A dependency's jar and the classes it lists. */
+interface JarInfo {
+  jar: string;
+  classes: Set<string>;
+}
+
+/** The classes of a jar, or null when it cannot be read. */
+function jarClassesOf(jar: string): Set<string> | null {
+  try {
+    const listing = execFileSync('unzip', ['-Z1', jar], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+    const classes = jarClassesFromListing(listing.split('\n'));
+    return classes.size > 0 ? classes : null;
+  } catch {
+    return null;
+  }
+}
+
+const SAFE_COORDINATE = /^[A-Za-z0-9_.-]+$/;
+const SAFE_VERSION = /^[A-Za-z0-9_.+-]+$/;
+
+/** The Maven Central URL of an artifact's jar, or null when a coordinate is not a plain name. */
+export function mavenCentralJarUrl(groupId: string, artifactId: string, version: string): string | null {
+  if (!SAFE_COORDINATE.test(groupId) || !SAFE_COORDINATE.test(artifactId) || !SAFE_VERSION.test(version)) return null;
+  return `https://repo1.maven.org/maven2/${groupId.split('.').join('/')}/${artifactId}/${version}/${artifactId}-${version}.jar`;
+}
+
+/**
+ * Downloads an artifact's jar from Maven Central into ~/.kirograph/jars (Maven's layout), once. A 404
+ * (a pom-only artifact) is remembered, so it is not asked again. Set KIROGRAPH_NO_JAR_FETCH to disable it.
+ */
+export function downloadMavenJar(groupId: string, artifactId: string, version: string): string | null {
+  if (process.env.KIROGRAPH_NO_JAR_FETCH) return null;
+  const url = mavenCentralJarUrl(groupId, artifactId, version);
+  if (!url) return null;
+  const dir = path.join(os.homedir(), '.kirograph', 'jars', ...groupId.split('.'), artifactId, version);
+  const file = path.join(dir, `${artifactId}-${version}.jar`);
+  if (fs.existsSync(file)) return file;
+  if (fs.existsSync(file + '.absent')) return null;
+  const part = file + '.part';
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    execFileSync('curl', ['-fsSL', '--max-time', '60', '-o', part, url], { stdio: 'ignore' });
+    fs.renameSync(part, file);
+    return file;
+  } catch (err: any) {
+    fs.rmSync(part, { force: true });
+    if (err?.status === 22) fs.writeFileSync(file + '.absent', '');
+    return null;
+  }
+}
+
+/**
+ * The public method names of a class file (its constant pool, then its methods). Kotlin's top-level
+ * functions and Scala's package-object defs are methods of the facade classes read here.
+ */
+export interface ClassMethod {
+  name: string;
+  access: number;
+  descriptor: string;
+}
+
+/** The methods of a class file: name, access flags and descriptor (`(I)V`). */
+export function classMethods(bytes: Buffer): ClassMethod[] {
+  const methods: ClassMethod[] = [];
+  if (bytes.length < 10 || bytes.readUInt32BE(0) !== 0xcafebabe) return methods;
+  const count = bytes.readUInt16BE(8);
+  const utf8 = new Map<number, string>();
+  let p = 10;
+  for (let idx = 1; idx < count; idx++) {
+    const tag = bytes[p];
+    p += 1;
+    switch (tag) {
+      case 1: {
+        const len = bytes.readUInt16BE(p);
+        utf8.set(idx, bytes.toString('utf8', p + 2, p + 2 + len));
+        p += 2 + len;
+        break;
+      }
+      case 3: case 4: p += 4; break;
+      case 5: case 6: p += 8; idx++; break;
+      case 7: case 8: case 16: case 19: case 20: p += 2; break;
+      case 15: p += 3; break;
+      case 9: case 10: case 11: case 12: case 17: case 18: p += 4; break;
+      default: return methods; // an unknown constant: not a class file this reads
+    }
+  }
+  p += 6; // access flags, this class, super class
+  p += 2 + 2 * bytes.readUInt16BE(p); // interfaces
+  const fields = bytes.readUInt16BE(p);
+  p += 2;
+  for (let f = 0; f < fields; f++) {
+    p += 6;
+    p = skipAttributes(bytes, p);
+  }
+  const count2 = bytes.readUInt16BE(p);
+  p += 2;
+  for (let m = 0; m < count2; m++) {
+    const access = bytes.readUInt16BE(p);
+    const name = utf8.get(bytes.readUInt16BE(p + 2)) ?? '';
+    const descriptor = utf8.get(bytes.readUInt16BE(p + 4)) ?? '';
+    p += 6;
+    p = skipAttributes(bytes, p);
+    methods.push({ name, access, descriptor });
+  }
+  return methods;
+}
+
+/**
+ * The public method names of a class file: the public methods of a Kotlin facade (its top-level functions)
+ * and of a Scala package object (its defs).
+ */
+export function classMethodNames(bytes: Buffer): Set<string> {
+  const names = new Set<string>();
+  for (const m of classMethods(bytes)) {
+    if (!m.name.startsWith('<') && (m.access & 0x0001) !== 0) names.add(m.name);
+  }
+  return names;
+}
+
+function skipAttributes(bytes: Buffer, p: number): number {
+  const count = bytes.readUInt16BE(p);
+  p += 2;
+  for (let a = 0; a < count; a++) p += 6 + bytes.readUInt32BE(p + 2);
+  return p;
+}
+
+/** The parameter types of a method descriptor: `(ILjava/lang/String;)V` gives `I` and `Ljava/lang/String;`. */
+export function descriptorParams(descriptor: string): string[] {
+  const params: string[] = [];
+  let i = 1;
+  while (i < descriptor.length && descriptor[i] !== ')') {
+    const start = i;
+    while (descriptor[i] === '[') i++;
+    i = descriptor[i] === 'L' ? descriptor.indexOf(';', i) + 1 : i + 1;
+    params.push(descriptor.slice(start, i));
+  }
+  return params;
+}
+
+function readClassBytes(jar: string, className: string): Buffer | null {
+  try {
+    return execFileSync('unzip', ['-p', jar, className.split('.').join('/') + '.class'], { maxBuffer: 64 * 1024 * 1024 });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The Scala implicit conversions of a package, with the public instance methods of the class each gives.
+ * A conversion is a one-parameter def of the package object that returns a class of the package:
+ * `implicit class RichX(x: X)` and `implicit def toRichX(x: X): RichX` both are. Their parameter's type is not
+ * needed: which conversion applies depends on the type of the value, which is not known here.
+ */
+export function scalaConversions(info: JarInfo, pkg: string): Map<string, Set<string>> {
+  const targets = new Set<string>();
+  for (const className of [`${pkg}.package`, `${pkg}.package$`]) {
+    if (!info.classes.has(className)) continue;
+    const bytes = readClassBytes(info.jar, className);
+    if (!bytes) continue;
+    for (const m of classMethods(bytes)) {
+      if ((m.access & 0x0001) === 0 || m.name.startsWith('<')) continue;
+      if (descriptorParams(m.descriptor).length !== 1) continue;
+      const ret = m.descriptor.slice(m.descriptor.indexOf(')') + 1);
+      if (!ret.startsWith('L') || !ret.endsWith(';')) continue;
+      const target = ret.slice(1, -1).replace(/\//g, '.');
+      if (target.slice(0, target.lastIndexOf('.')) === pkg && info.classes.has(target)) targets.add(target);
+    }
+  }
+  const result = new Map<string, Set<string>>();
+  for (const target of targets) {
+    const bytes = readClassBytes(info.jar, target);
+    if (!bytes) continue;
+    const methods = classMethods(bytes)
+      .filter(m => (m.access & 0x0001) !== 0 && (m.access & 0x0008) === 0 && !m.name.startsWith('<'))
+      .map(m => m.name);
+    result.set(target, new Set(methods));
+  }
+  return result;
+}
+
+/**
+ * The top-level names of a package: the public methods of its Kotlin facade classes (`XKt`) and of its
+ * Scala package object (`package`, `package$`). A class file that cannot be read adds nothing.
+ */
+export function facadeMemberNames(info: JarInfo, pkg: string): Set<string> {
+  const names = new Set<string>();
+  for (const c of info.classes) {
+    const dot = c.lastIndexOf('.');
+    if (dot <= 0 || c.slice(0, dot) !== pkg) continue;
+    const simple = c.slice(dot + 1);
+    if (!(simple.endsWith('Kt') || simple === 'package' || simple === 'package$')) continue;
+    try {
+      const bytes = execFileSync('unzip', ['-p', info.jar, c.split('.').join('/') + '.class'], { maxBuffer: 64 * 1024 * 1024 });
+      for (const n of classMethodNames(bytes)) names.add(n);
+    } catch {
+      // unreadable: no names from this class
+    }
+  }
+  return names;
+}
+
+/** Languages whose import nodes name packages and classes (Java, Kotlin, Scala). */
+const JVM_IMPORT_LANGUAGES = new Set(['java', 'kotlin', 'scala']);
+
 export function packagesFromJarListing(entries: string[]): Set<string> {
-  const packages = new Set<string>();
+  return packagesOfClasses(jarClassesFromListing(entries));
+}
+
+/** The fully qualified class names in a jar listing (`org/a/B.class` → `org.a.B`), not META-INF. */
+export function jarClassesFromListing(entries: string[]): Set<string> {
+  const classes = new Set<string>();
   for (const entry of entries) {
     if (!entry.endsWith('.class') || entry.startsWith('META-INF/')) continue;
-    const slash = entry.lastIndexOf('/');
-    if (slash <= 0) continue;
-    packages.add(entry.slice(0, slash).replace(/\//g, '.'));
+    classes.add(entry.slice(0, -'.class'.length).replace(/\//g, '.'));
+  }
+  return classes;
+}
+
+/** The packages of a set of class names: `org.a.B` → `org.a`. Classes with no package are skipped. */
+export function packagesOfClasses(classes: Set<string>): Set<string> {
+  const packages = new Set<string>();
+  for (const c of classes) {
+    const dot = c.lastIndexOf('.');
+    if (dot > 0) packages.add(c.slice(0, dot));
   }
   return packages;
 }
@@ -290,16 +507,39 @@ export function findLocalJar(groupId: string, artifactId: string, version: strin
  * findLocalJar). Null when the jar is not there or cannot be listed: the caller then falls back to the
  * groupId rule. Only the jar's directory is read; nothing is extracted and nothing is downloaded.
  */
-export function mavenJarPackages(groupId: string, artifactId: string, version: string): Set<string> | null {
+export function mavenJarClasses(groupId: string, artifactId: string, version: string): Set<string> | null {
   const jar = findLocalJar(groupId, artifactId, version);
   if (!jar) return null;
   try {
     const listing = execFileSync('unzip', ['-Z1', jar], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
-    const packages = packagesFromJarListing(listing.split('\n'));
-    return packages.size > 0 ? packages : null;
+    const classes = jarClassesFromListing(listing.split('\n'));
+    return classes.size > 0 ? classes : null;
   } catch {
     return null;
   }
+}
+
+export function mavenJarPackages(groupId: string, artifactId: string, version: string): Set<string> | null {
+  const classes = mavenJarClasses(groupId, artifactId, version);
+  if (!classes) return null;
+  const packages = packagesOfClasses(classes);
+  return packages.size > 0 ? packages : null;
+}
+
+/**
+ * The package of a wildcard import, or null when the import names classes: `org.a.*` (Java), `org.a.`
+ * (Kotlin, which stores the import without the star), `org.a._` (Scala) and a Scala selector with `_`
+ * (`org.a.{B, _}`) all bring in org.a.
+ */
+export function jvmWildcardPackage(name: string): string | null {
+  const brace = name.indexOf('{');
+  if (brace >= 0) {
+    const selectors = name.slice(brace + 1, name.lastIndexOf('}')).split(',').map(s => s.trim());
+    return selectors.includes('_') ? name.slice(0, brace).replace(/\.$/, '') : null;
+  }
+  if (name.endsWith('.*') || name.endsWith('._')) return name.slice(0, -2);
+  // Kotlin stores the wildcard without the star: org.a.
+  return name.endsWith('.') ? name.slice(0, -1) : null;
 }
 
 export class DependencyGraphIntegrator {
@@ -334,17 +574,6 @@ export class DependencyGraphIntegrator {
       return { importsEdgesCreated, referencesEdgesCreated };
     }
 
-    // Maven: the packages each jar provides, when the jar is in the local repository
-    const mavenPackages = new Map<string, Set<string>>();
-    for (const row of depRows) {
-      if (row.ecosystem !== 'maven' && row.ecosystem !== 'gradle') continue;
-      // The locked version; a Gradle dependency without a lockfile has only its declared version, when exact
-      const version = row.resolved_version ?? (/^\d+(\.\d+)+([-.][\w.]+)?$/.test(row.declared_constraint ?? '') ? row.declared_constraint : null);
-      const colon = row.package_name.indexOf(':');
-      if (!version || colon <= 0) continue;
-      const pkgs = mavenJarPackages(row.package_name.slice(0, colon), row.package_name.slice(colon + 1), version);
-      if (pkgs) mavenPackages.set(row.node_id, pkgs);
-    }
 
     // Edges into dependency nodes are rebuilt on every run. Without this, each re-index
     // stacks another copy of the same imports/references edges. (Extractor edges point at
@@ -360,12 +589,31 @@ export class DependencyGraphIntegrator {
       depByName.set(row.package_name, row.node_id);
     }
 
+    // Maven and Gradle: the jar of each dependency, with the classes it lists. The local repository first;
+    // when the project has JVM imports, the jar is downloaded from Maven Central once (see downloadMavenJar).
+    const importNodes = this.db.getNodesByKind('import');
+    const projectUsesJvm = importNodes.some(n => JVM_IMPORT_LANGUAGES.has(n.language));
+    const mavenJars = new Map<string, JarInfo>();
+    for (const row of depRows) {
+      if (row.ecosystem !== 'maven' && row.ecosystem !== 'gradle') continue;
+      // The locked version; a Gradle dependency without a lockfile has only its declared version, when exact
+      const version = row.resolved_version ?? (/^\d+(\.\d+)+([-.][\w.]+)?$/.test(row.declared_constraint ?? '') ? row.declared_constraint : null);
+      const colon = row.package_name.indexOf(':');
+      if (!version || colon <= 0) continue;
+      const groupId = row.package_name.slice(0, colon);
+      const artifactId = row.package_name.slice(colon + 1);
+      const jar = findLocalJar(groupId, artifactId, version) ?? (projectUsesJvm ? downloadMavenJar(groupId, artifactId, version) : null);
+      if (!jar) continue;
+      const classes = jarClassesOf(jar);
+      if (classes) mavenJars.set(row.node_id, { jar, classes });
+    }
+    const mavenPackages = new Map<string, Set<string>>();
+    for (const [depId, info] of mavenJars) mavenPackages.set(depId, packagesOfClasses(info.classes));
+
     // ── Step 1: Create `imports` edges (file → dependency) ────────────────────
     // Scan import nodes. The import node's `name` field contains the module
     // specifier (e.g., 'express', '@nestjs/core', 'github.com/gin-gonic/gin').
     // For each match, create an edge from the FILE node to the Dependency_Node.
-    const importNodes = this.db.getNodesByKind('import');
-
     // Track (file, dep) pairs to avoid duplicate edges
     const createdImportEdges = new Set<string>();
 
@@ -403,7 +651,7 @@ export class DependencyGraphIntegrator {
     const javaImportsByName = new Map<string, Array<string>>(); // "file::simpleName" → import node IDs
     const javaFiles = new Set<string>();
     for (const importNode of importNodes) {
-      if (importNode.language !== 'java' && importNode.language !== 'kotlin' && importNode.language !== 'scala') continue;
+      if (!JVM_IMPORT_LANGUAGES.has(importNode.language)) continue;
       javaFiles.add(importNode.filePath);
       for (const simple of jvmImportLocalNames(importNode.name)) {
         const key = `${importNode.filePath}::${simple}`;
@@ -422,6 +670,85 @@ export class DependencyGraphIntegrator {
           const key = `${ref.source_id}→${importId}`;
           if (createdJavaEdges.has(key)) continue;
           this.db.insertEdge({ source: ref.source_id, target: importId, kind: 'references', confidence: 'inferred', confidenceScore: 0.8 });
+          createdJavaEdges.add(key);
+        }
+      }
+    }
+
+    // ── Step 1c: wildcard imports → the names a file uses from that package ────
+    // `import org.a.*` (Java, Kotlin) and `import org.a._` (Scala) bring in every class of org.a without
+    // naming it. The jar lists the classes, so a type name used in the file links to the wildcard import
+    // when the package has a class of that name. Without the jar, a wildcard links nothing.
+    const wildcards: Array<{ importId: string; filePath: string; pkg: string; depId: string }> = [];
+    for (const importNode of importNodes) {
+      if (!JVM_IMPORT_LANGUAGES.has(importNode.language)) continue;
+      const pkg = jvmWildcardPackage(importNode.name);
+      if (!pkg) continue;
+      const depId = this.matchImportToDependency(importNode.name, depByName, mavenPackages);
+      if (depId && mavenJars.has(depId)) wildcards.push({ importId: importNode.id, filePath: importNode.filePath, pkg, depId });
+    }
+    for (const file of new Set(wildcards.map(w => w.filePath))) {
+      const typeRefs = rawDb.all(
+        `SELECT source_id, ref_name FROM unresolved_refs WHERE file_path = ? AND ref_kind = 'reference'`,
+        [file],
+      ) as Array<{ source_id: string; ref_name: string }>;
+      for (const w of wildcards.filter(x => x.filePath === file)) {
+        const info = mavenJars.get(w.depId)!;
+        let members: Set<string> | undefined; // the top-level names of the package, read once
+        for (const ref of typeRefs) {
+          if (!info.classes.has(`${w.pkg}.${ref.ref_name}`)) {
+            members ??= facadeMemberNames(info, w.pkg);
+            if (!members.has(ref.ref_name)) continue;
+          }
+          const key = `${ref.source_id}→${w.importId}`;
+          if (createdJavaEdges.has(key)) continue;
+          this.db.insertEdge({ source: ref.source_id, target: w.importId, kind: 'references', confidence: 'inferred', confidenceScore: 0.8 });
+          createdJavaEdges.add(key);
+        }
+      }
+    }
+
+    // ── Step 1d: Scala implicit conversions → the members a file calls on other values ────
+    // `x.doThing` compiles through an implicit conversion of the package the file imports, when the conversion
+    // gives a class with `doThing`. The type of `x` is not known here, so a member name links to the import
+    // of any package whose conversions give a class with that name. Approximate: it can link a name that
+    // another value has, which makes the verdict more conservative, not less.
+    const conversionImports: Array<{ importId: string; filePath: string; names: Set<string> }> = [];
+    const conversionCache = new Map<string, Map<string, Set<string>>>();
+    for (const importNode of importNodes) {
+      if (importNode.language !== 'scala') continue;
+      const name = importNode.name;
+      let pkg: string;
+      let only: string | null = null; // an explicit import of one class: only its conversions come into scope
+      const wildcardPkg = jvmWildcardPackage(name);
+      if (wildcardPkg) pkg = wildcardPkg;
+      else if (!name.includes('{') && name.includes('.')) {
+        pkg = name.slice(0, name.lastIndexOf('.'));
+        only = name;
+      } else continue;
+      const depId = this.matchImportToDependency(name, depByName, mavenPackages);
+      const info = depId ? mavenJars.get(depId) : undefined;
+      if (!depId || !info) continue;
+      const key = `${depId}|${pkg}`;
+      if (!conversionCache.has(key)) conversionCache.set(key, scalaConversions(info, pkg));
+      const names = new Set<string>();
+      for (const [target, methods] of conversionCache.get(key)!) {
+        if (only && target !== only) continue;
+        for (const m of methods) names.add(m);
+      }
+      if (names.size > 0) conversionImports.push({ importId: importNode.id, filePath: importNode.filePath, names });
+    }
+    for (const file of new Set(conversionImports.map(c => c.filePath))) {
+      const refs = rawDb.all(
+        `SELECT source_id, ref_name FROM unresolved_refs WHERE file_path = ? AND ref_kind = 'reference'`,
+        [file],
+      ) as Array<{ source_id: string; ref_name: string }>;
+      for (const c of conversionImports.filter(x => x.filePath === file)) {
+        for (const ref of refs) {
+          if (!c.names.has(ref.ref_name)) continue;
+          const key = `${ref.source_id}→${c.importId}`;
+          if (createdJavaEdges.has(key)) continue;
+          this.db.insertEdge({ source: ref.source_id, target: c.importId, kind: 'references', confidence: 'inferred', confidenceScore: 0.6 });
           createdJavaEdges.add(key);
         }
       }

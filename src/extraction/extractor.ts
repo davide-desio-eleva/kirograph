@@ -1515,7 +1515,16 @@ function collectJvmTypeRefs(node: any, source: string, sourceId: string, unresol
     }
     if (n.type === 'call_expression') {
       const callee = n.firstNamedChild;
-      if (callee && (callee.type === 'simple_identifier' || callee.type === 'identifier')) add(source.slice(callee.startIndex, callee.endIndex), callee);
+      if (callee && (callee.type === 'simple_identifier' || callee.type === 'identifier')) {
+        add(source.slice(callee.startIndex, callee.endIndex), callee);
+      }
+    }
+    // x.foo, called or not: Kotlin navigation_expression ends in a navigation_suffix; Scala field_expression
+    // ends in the name. A Scala implicit conversion is reached this way (x.toJson without parentheses).
+    if (n.type === 'navigation_expression' || n.type === 'field_expression') {
+      const last = n.lastNamedChild;
+      const member = last?.type === 'navigation_suffix' ? last.lastNamedChild : last;
+      if (member && (member.type === 'simple_identifier' || member.type === 'identifier')) add(source.slice(member.startIndex, member.endIndex), member);
     }
     for (let i = 0; i < n.namedChildCount; i++) walk(n.namedChild(i));
   };

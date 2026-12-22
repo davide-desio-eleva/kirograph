@@ -1,4 +1,5 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach } from 'vitest';
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -242,5 +243,196 @@ describe('jvmImportLocalNames', () => {
     expect(jvmImportLocalNames('org.a.*')).toEqual([]);
     expect(jvmImportLocalNames('org.a.{B => C, D, _}')).toEqual(['C', 'D']);
     expect(jvmImportLocalNames('org.a.{B => _, E}')).toEqual(['E']);
+  });
+});
+
+/**
+ * A wildcard links to the classes a jar lists, so these tests need a jar. It is built in a temporary
+ * home directory (HOME), which the jar lookup uses, so the real ~/.m2 is not touched.
+ */
+function useFakeJarHome(): void {
+  let realHome: string | undefined;
+  let fakeHome = '';
+  beforeEach(() => {
+    realHome = process.env.HOME;
+    fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-fake-home-'));
+    const jarDir = path.join(fakeHome, '.m2', 'repository', 'org', 'springframework', 'spring-beans', '5.3.17');
+    const classes = path.join(fakeHome, 'classes');
+    fs.mkdirSync(path.join(classes, 'org', 'springframework', 'beans', 'factory', 'support'), { recursive: true });
+    fs.writeFileSync(path.join(classes, 'org', 'springframework', 'beans', 'factory', 'BeanFactory.class'), '');
+    fs.writeFileSync(path.join(classes, 'org', 'springframework', 'beans', 'factory', 'support', 'DefaultListableBeanFactory.class'), '');
+    // A Kotlin facade: a top-level function of the package, compiled by javac from a Java stand-in
+    const src = path.join(fakeHome, 'src', 'org', 'springframework', 'beans', 'factory');
+    fs.mkdirSync(src, { recursive: true });
+    fs.writeFileSync(path.join(src, 'UtilsKt.java'), 'package org.springframework.beans.factory;\npublic class UtilsKt {\n  public static void helperFn() {}\n  static void hidden() {}\n}\n');
+    // A Scala package object with an implicit conversion: a one-parameter def returning RichBean. Named
+    // package$, the class file a Scala package object compiles to.
+    fs.writeFileSync(path.join(src, 'RichBean.java'), 'package org.springframework.beans.factory;\npublic class RichBean {\n  public void doThing() {}\n  void hiddenThing() {}\n}\n');
+    fs.writeFileSync(path.join(src, 'package$.java'), 'package org.springframework.beans.factory;\npublic class package$ {\n  public static RichBean RichBean(Object x) { return new RichBean(); }\n}\n');
+    execFileSync('javac', ['-d', classes, path.join(src, 'UtilsKt.java'), path.join(src, 'RichBean.java'), path.join(src, 'package$.java')]);
+    fs.mkdirSync(jarDir, { recursive: true });
+    execFileSync('zip', ['-qr', path.join(jarDir, 'spring-beans-5.3.17.jar'), 'org'], { cwd: classes });
+    process.env.HOME = fakeHome;
+  });
+  afterEach(() => {
+    process.env.HOME = realHome;
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+  });
+}
+
+describe('wildcard imports and member calls', () => {
+  useFakeJarHome();
+
+  it('Kotlin: a wildcard import links the type names the file uses from that package', async () => {
+    const src = `import org.springframework.beans.factory.*
+
+class Service {
+    fun make(): BeanFactory = TODO()
+}
+`;
+    expect(await verdictFor({ 'Service.kt': src })).toBe('affected');
+  });
+
+  it('Scala: a wildcard import (org.a._) links the names the file uses', async () => {
+    const src = `import org.springframework.beans.factory._
+
+class Service {
+  def make(): BeanFactory = null
+}
+`;
+    expect(await verdictFor({ 'Service.scala': src })).toBe('affected');
+  });
+
+  it('a wildcard links nothing when the file uses no class of that package', async () => {
+    const src = `import org.springframework.beans.factory.*
+
+class Service {
+    fun make(): String = "x"
+}
+`;
+    expect(await verdictFor({ 'Service.kt': src })).not.toBe('affected');
+  });
+
+  it('Kotlin: a member call x.foo() links to an explicit import of foo', async () => {
+    const src = `import org.springframework.beans.factory.getBeanFactory
+
+fun make(x: Any) {
+    x.getBeanFactory()
+}
+`;
+    expect(await verdictFor({ 'Service.kt': src })).toBe('affected');
+  });
+});
+
+describe('jvmWildcardPackage', () => {
+  it('gives the package of a wildcard, and nothing for a named import', async () => {
+    const { jvmWildcardPackage } = await import('../../src/security/integrator');
+    expect(jvmWildcardPackage('org.a.*')).toBe('org.a');
+    expect(jvmWildcardPackage('org.a._')).toBe('org.a');
+    expect(jvmWildcardPackage('org.a.')).toBe('org.a');
+    expect(jvmWildcardPackage('org.a.{B, _}')).toBe('org.a');
+    expect(jvmWildcardPackage('org.a.B')).toBeNull();
+    expect(jvmWildcardPackage('org.a.{B => C, D}')).toBeNull();
+  });
+});
+
+describe('top-level names and the Maven Central jar', () => {
+  it('reads the public methods of a class file, and no constructor or private method', async () => {
+    const { classMethodNames } = await import('../../src/security/integrator');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-classfile-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'UtilsKt.java'), 'public class UtilsKt {\n  public static void helperFn() {}\n  static void hidden() {}\n  public UtilsKt() {}\n}\n');
+      execFileSync('javac', ['-d', dir, path.join(dir, 'UtilsKt.java')]);
+      const names = classMethodNames(fs.readFileSync(path.join(dir, 'UtilsKt.class')));
+      expect(names.has('helperFn')).toBe(true);
+      expect(names.has('hidden')).toBe(false);
+      expect(names.has('<init>')).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('builds the Maven Central URL of a jar, and refuses a coordinate that is not a plain name', async () => {
+    const { mavenCentralJarUrl } = await import('../../src/security/integrator');
+    expect(mavenCentralJarUrl('org.springframework', 'spring-beans', '5.3.17'))
+      .toBe('https://repo1.maven.org/maven2/org/springframework/spring-beans/5.3.17/spring-beans-5.3.17.jar');
+    expect(mavenCentralJarUrl('org.x', '../evil', '1.0')).toBeNull();
+    expect(mavenCentralJarUrl('org.x', 'a', '1.0/../../b')).toBeNull();
+  });
+});
+
+describe('wildcard imports reach top-level functions', () => {
+  useFakeJarHome();
+
+  it('Kotlin: a call to a top-level function of a wildcard package links to the wildcard', async () => {
+    const src = `import org.springframework.beans.factory.*
+
+fun make() {
+    helperFn()
+}
+`;
+    expect(await verdictFor({ 'Service.kt': src })).toBe('affected');
+  });
+
+  it('a private function of the package is not a name the wildcard brings in', async () => {
+    const src = `import org.springframework.beans.factory.*
+
+fun make() {
+    hidden()
+}
+`;
+    expect(await verdictFor({ 'Service.kt': src })).not.toBe('affected');
+  });
+});
+
+describe('Scala implicit conversions', () => {
+  useFakeJarHome();
+
+  it('a member call links to a wildcard import of the package whose conversion gives its class', async () => {
+    const src = `import org.springframework.beans.factory._
+
+class Service {
+  def make(x: Any): Unit = x.doThing()
+}
+`;
+    expect(await verdictFor({ 'Service.scala': src })).toBe('affected');
+  });
+
+  it('a member call links to an explicit import of the converted class', async () => {
+    const src = `import org.springframework.beans.factory.RichBean
+
+class Service {
+  def make(x: Any): Unit = x.doThing()
+}
+`;
+    expect(await verdictFor({ 'Service.scala': src })).toBe('affected');
+  });
+
+  it('a member that the converted class does not have links to nothing', async () => {
+    const src = `import org.springframework.beans.factory._
+
+class Service {
+  def make(x: Any): Unit = x.somethingElse()
+}
+`;
+    expect(await verdictFor({ 'Service.scala': src })).not.toBe('affected');
+  });
+
+  it('a private member of the converted class is not reached', async () => {
+    const src = `import org.springframework.beans.factory._
+
+class Service {
+  def make(x: Any): Unit = x.hiddenThing()
+}
+`;
+    expect(await verdictFor({ 'Service.scala': src })).not.toBe('affected');
+  });
+
+  it('without the import, a member call reaches nothing', async () => {
+    const src = `class Service {
+  def make(x: Any): Unit = x.doThing()
+}
+`;
+    expect(await verdictFor({ 'Service.scala': src })).not.toBe('affected');
   });
 });
