@@ -33,15 +33,27 @@ public class Service {
 }
 `;
 
+/** A class that only keeps the dependency's type in a field, and uses it in no method. */
+const fieldHolder = (classModifier: string) => `import org.springframework.beans.factory.BeanFactory;
+
+${classModifier}class Holder {
+    private final BeanFactory factory;
+
+    Holder(BeanFactory factory) {
+        this.factory = factory;
+    }
+}
+`;
+
 let root: string;
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-/** Index a Maven project that uses spring-beans, then ask reachability about one CVE. */
-async function verdictFor(modifier: string): Promise<string | undefined> {
+/** Index a Maven project with the given Java sources, then ask reachability about one CVE. */
+async function verdictFor(sources: Record<string, string>): Promise<string | undefined> {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-java-reach-'));
   fs.writeFileSync(path.join(root, 'pom.xml'), SPRING_POM);
   fs.mkdirSync(path.join(root, 'src'));
-  fs.writeFileSync(path.join(root, 'src', 'Service.java'), service(modifier));
+  for (const [name, text] of Object.entries(sources)) fs.writeFileSync(path.join(root, 'src', name), text);
   // No network: auto-enrichment off. The vulnerability is recorded below, by hand.
   const kg = await KiroGraph.init(root, { enableSecurity: true, enableArchitecture: true, securityAutoEnrich: false });
   try {
@@ -66,11 +78,19 @@ async function verdictFor(modifier: string): Promise<string | undefined> {
 
 describe('Maven reachability through Java sources', () => {
   it('is affected when a public method of the project uses the dependency', async () => {
-    expect(await verdictFor('public ')).toBe('affected');
+    expect(await verdictFor({ 'Service.java': service('public ') })).toBe('affected');
   });
 
-  it('is not affected when the only use is in non-public code', async () => {
-    expect(await verdictFor('')).toBe('under_investigation');
+  it('is under_investigation (non_public_use) when the only use is in non-public code', async () => {
+    expect(await verdictFor({ 'Service.java': service('') })).toBe('under_investigation');
+  });
+
+  it('is affected when a public class keeps the dependency in a field', async () => {
+    expect(await verdictFor({ 'Holder.java': fieldHolder('public ') })).toBe('affected');
+  });
+
+  it('is under_investigation when a non-public class only keeps it in a field', async () => {
+    expect(await verdictFor({ 'Holder.java': fieldHolder('') })).toBe('under_investigation');
   });
 });
 
@@ -92,6 +112,22 @@ describe('Java extraction for reachability', () => {
       fs.writeFileSync(file, service(''));
       const hidden = await extractFile(file, dir, fs.readFileSync(file, 'utf8'));
       expect(hidden!.nodes.find(n => n.kind === 'method' && n.name === 'make')!.visibility).toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('records the types of a class field on the class, not on its methods', async () => {
+    const { extractFile } = await import('../../src/extraction/extractor');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-java-field-'));
+    try {
+      const file = path.join(dir, 'Holder.java');
+      fs.writeFileSync(file, fieldHolder('public '));
+      const result = await extractFile(file, dir, fs.readFileSync(file, 'utf8'));
+      const cls = result!.nodes.find(n => n.kind === 'class' && n.name === 'Holder')!;
+      expect(cls.visibility).toBe('public');
+      const refs = result!.unresolvedRefs.filter(r => r.sourceId === cls.id).map(r => r.refName);
+      expect(refs).toContain('BeanFactory');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

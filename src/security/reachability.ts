@@ -110,7 +110,7 @@ export class ReachabilityAnalyzer {
        UNION
        SELECT id FROM nodes WHERE kind = 'function' AND is_exported = 1
        UNION
-       SELECT id FROM nodes WHERE kind = 'method' AND language = 'java' AND visibility = 'public'`,
+       SELECT id FROM nodes WHERE kind IN ('method', 'class') AND language = 'java' AND visibility = 'public'`,
     );
 
     if (entryPoints.length === 0) {
