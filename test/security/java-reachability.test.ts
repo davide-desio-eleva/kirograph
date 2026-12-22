@@ -84,13 +84,14 @@ describe('Java extraction for reachability', () => {
       const result = await extractFile(file, dir, fs.readFileSync(file, 'utf8'));
       expect(result).not.toBeNull();
       const make = result!.nodes.find(n => n.kind === 'method' && n.name === 'make')!;
-      expect(make.isExported).toBe(true);
+      expect(make.visibility).toBe('public');
+      expect(make.isExported).toBe(false);
       const refs = result!.unresolvedRefs.filter(r => r.sourceId === make.id).map(r => r.refName);
       expect(refs).toEqual(expect.arrayContaining(['BeanFactory', 'DefaultListableBeanFactory']));
 
       fs.writeFileSync(file, service(''));
       const hidden = await extractFile(file, dir, fs.readFileSync(file, 'utf8'));
-      expect(hidden!.nodes.find(n => n.kind === 'method' && n.name === 'make')!.isExported).toBe(false);
+      expect(hidden!.nodes.find(n => n.kind === 'method' && n.name === 'make')!.visibility).toBeUndefined();
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

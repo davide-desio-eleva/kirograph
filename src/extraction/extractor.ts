@@ -773,7 +773,7 @@ function walkTree(
     const name = specName ?? extractName(node, source, language, kind);
     if (name) {
       const id = makeNodeId(filePath, kind, name, node.startPosition.row + 1);
-      const visibility = extractVisibility(node, source, language);
+      const visibility = extractVisibility(node, source, language) ?? (isJavaPublic(node, source, language) ? 'public' : undefined);
       const graphNode: Node = {
         id,
         kind,
@@ -788,7 +788,7 @@ function walkTree(
         docstring: extractDocstring(node, source),
         signature: extractSignature(node, source, kind),
         visibility,
-        isExported: isExported(node) || isJavaPublic(node, source, language),
+        isExported: isExported(node),
         isAsync: isAsync(node),
         isStatic: isStatic(node),
         isAbstract: isAbstract(node),

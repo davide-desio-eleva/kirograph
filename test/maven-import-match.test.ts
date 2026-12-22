@@ -36,3 +36,46 @@ describe('Java imports to Maven dependencies', () => {
     expect(match('express', { express: 'dep:npm-express' })).toBe('dep:npm-express');
   });
 });
+
+describe('Maven packages read from the jar', () => {
+  it('lists the packages of the classes in a jar, without resources or META-INF', async () => {
+    const { packagesFromJarListing } = await import('../src/security/integrator');
+    const pkgs = packagesFromJarListing([
+      'org/apache/catalina/startup/Tomcat.class',
+      'org/apache/catalina/startup/Bootstrap.class',
+      'org/apache/catalina/core/StandardContext.class',
+      'META-INF/versions/9/module-info.class',
+      'org/apache/catalina/startup/tomcat-messages.properties',
+      'org/apache/catalina/startup/',
+    ]);
+    expect([...pkgs].sort()).toEqual(['org.apache.catalina.core', 'org.apache.catalina.startup']);
+  });
+
+  it('matches a package that does not start with the groupId, through the jar', async () => {
+    const { DependencyGraphIntegrator } = await import('../src/security/integrator');
+    const match2 = (specifier: string, deps: Record<string, string>, packages: Record<string, string[]>) =>
+      (DependencyGraphIntegrator.prototype as any).matchImportToDependency(
+        specifier,
+        new Map(Object.entries(deps)),
+        new Map(Object.entries(packages).map(([id, pkgs]) => [id, new Set(pkgs)])),
+      );
+    const tomcat = { 'org.apache.tomcat.embed:tomcat-embed-core': 'dep:tomcat' };
+    // Without the jar, the groupId rule cannot link org.apache.catalina
+    expect(match2('org.apache.catalina.startup.Tomcat', tomcat, {})).toBeNull();
+    // With the jar's packages it does
+    expect(match2('org.apache.catalina.startup.Tomcat', tomcat, { 'dep:tomcat': ['org.apache.catalina.startup'] })).toBe('dep:tomcat');
+    // A class of a package the jar does not provide is not linked to it
+    expect(match2('org.apache.catalina.Other', tomcat, { 'dep:tomcat': ['org.apache.catalina.startup'] })).toBeNull();
+  });
+
+  it('prefers the dependency whose jar has the longest matching package', async () => {
+    const { DependencyGraphIntegrator } = await import('../src/security/integrator');
+    const deps = { 'org.a:one': 'dep:one', 'org.b:two': 'dep:two' };
+    const packages = { 'dep:one': ['org.shared'], 'dep:two': ['org.shared.deep'] };
+    const result = (DependencyGraphIntegrator.prototype as any).matchImportToDependency(
+      'org.shared.deep.Thing', new Map(Object.entries(deps)),
+      new Map(Object.entries(packages).map(([id, p]) => [id, new Set(p)])),
+    );
+    expect(result).toBe('dep:two');
+  });
+});

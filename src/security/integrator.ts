@@ -12,7 +12,9 @@
  * 3. cleanup() — Remove orphaned Dependency_Nodes no longer declared in any manifest.
  */
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
+import { execFileSync } from 'child_process';
 import type { GraphDatabase } from '../db/database';
 import type { Edge } from '../types';
 import type { IntegrationResult, TransitiveResult, CleanupResult } from './types';
@@ -226,6 +228,38 @@ function discoverLockFiles(projectRoot: string): LockFileInfo[] {
 
 // ── DependencyGraphIntegrator Class ───────────────────────────────────────────
 
+/**
+ * The packages of the classes in a jar listing (`unzip -Z1` output): `org/apache/catalina/startup/Tomcat.class`
+ * is in `org.apache.catalina.startup`. Resources and META-INF are not code, so they are skipped.
+ */
+export function packagesFromJarListing(entries: string[]): Set<string> {
+  const packages = new Set<string>();
+  for (const entry of entries) {
+    if (!entry.endsWith('.class') || entry.startsWith('META-INF/')) continue;
+    const slash = entry.lastIndexOf('/');
+    if (slash <= 0) continue;
+    packages.add(entry.slice(0, slash).replace(/\//g, '.'));
+  }
+  return packages;
+}
+
+/**
+ * The packages a Maven dependency provides, read from its jar in the local repository (~/.m2), which
+ * a build fills. Null when the jar is not there or cannot be listed: the caller then falls back to
+ * the groupId rule. Only the jar's directory is read; nothing is extracted and nothing is downloaded.
+ */
+export function mavenJarPackages(groupId: string, artifactId: string, version: string): Set<string> | null {
+  const jar = path.join(os.homedir(), '.m2', 'repository', ...groupId.split('.'), artifactId, version, `${artifactId}-${version}.jar`);
+  if (!fs.existsSync(jar)) return null;
+  try {
+    const listing = execFileSync('unzip', ['-Z1', jar], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+    const packages = packagesFromJarListing(listing.split('\n'));
+    return packages.size > 0 ? packages : null;
+  } catch {
+    return null;
+  }
+}
+
 export class DependencyGraphIntegrator {
   private readonly db: GraphDatabase;
   private readonly projectRoot: string;
@@ -251,11 +285,21 @@ export class DependencyGraphIntegrator {
     const rawDb = this.db.getRawDb();
 
     // Get all dependency nodes with their package names and ecosystems
-    const depRows: Array<{ node_id: string; package_name: string; ecosystem: string }> =
-      rawDb.all('SELECT node_id, package_name, ecosystem FROM sec_dependencies');
+    const depRows: Array<{ node_id: string; package_name: string; ecosystem: string; resolved_version: string | null }> =
+      rawDb.all('SELECT node_id, package_name, ecosystem, resolved_version FROM sec_dependencies');
 
     if (depRows.length === 0) {
       return { importsEdgesCreated, referencesEdgesCreated };
+    }
+
+    // Maven: the packages each jar provides, when the jar is in the local repository
+    const mavenPackages = new Map<string, Set<string>>();
+    for (const row of depRows) {
+      if (row.ecosystem !== 'maven' || !row.resolved_version) continue;
+      const colon = row.package_name.indexOf(':');
+      if (colon <= 0) continue;
+      const pkgs = mavenJarPackages(row.package_name.slice(0, colon), row.package_name.slice(colon + 1), row.resolved_version);
+      if (pkgs) mavenPackages.set(row.node_id, pkgs);
     }
 
     // Edges into dependency nodes are rebuilt on every run. Without this, each re-index
@@ -285,7 +329,7 @@ export class DependencyGraphIntegrator {
       // Use the import node's `name` field which is the raw module specifier
       const specifier = importNode.name;
 
-      const matchedDepId = this.matchImportToDependency(specifier, depByName);
+      const matchedDepId = this.matchImportToDependency(specifier, depByName, mavenPackages);
       if (!matchedDepId) continue;
 
       // Find the file node for this import's file path
@@ -349,7 +393,7 @@ export class DependencyGraphIntegrator {
 
     for (const importNode of importNodes) {
       const specifier = importNode.name;
-      const matchedDepId = this.matchImportToDependency(specifier, depByName);
+      const matchedDepId = this.matchImportToDependency(specifier, depByName, mavenPackages);
       if (!matchedDepId) continue;
 
       // Get all nodes in the same file
@@ -414,6 +458,7 @@ export class DependencyGraphIntegrator {
   private matchImportToDependency(
     specifier: string,
     depByName: Map<string, string>,
+    mavenPackages: Map<string, Set<string>> = new Map(),
   ): string | null {
     if (!specifier) return null;
 
@@ -447,7 +492,24 @@ export class DependencyGraphIntegrator {
       }
     }
 
-    // Maven (Java/Kotlin): the dependency is keyed "groupId:artifactId" but an import is a
+    // Maven, from the jar: the import's class lies in a package the dependency's jar provides. The
+    // longest such package wins. This covers packages that do not start with the groupId.
+    if (mavenPackages.size > 0 && specifier.includes('.') && !specifier.includes('/')) {
+      const parts = specifier.split('.');
+      let best: { length: number; depId: string } | null = null;
+      for (const [depId, pkgs] of mavenPackages) {
+        for (let i = parts.length - 1; i >= 1; i--) {
+          const pkg = parts.slice(0, i).join('.');
+          if (pkgs.has(pkg)) {
+            if (!best || pkg.length > best.length) best = { length: pkg.length, depId };
+            break;
+          }
+        }
+      }
+      if (best) return best.depId;
+    }
+
+    // Maven (Java/Kotlin) without a jar: the dependency is keyed "groupId:artifactId" but an import is a
     // package name, which starts with the groupId (org.springframework.beans.factory.BeanFactory
     // → org.springframework:spring-beans). Only Maven keys (containing ":") are considered, so
     // npm/Go names are not matched by this rule. When several groupIds match, the longest wins.
