@@ -406,13 +406,4 @@ export async function withGraph<T>(
   }
 }
 
-/** Walk up directories to find the nearest .kirograph/ folder. */
-export function findNearestKiroGraphRoot(startPath: string): string | null {
-  let current = path.resolve(startPath);
-  while (true) {
-    if (fs.existsSync(path.join(current, KIROGRAPH_DIR))) return current;
-    const parent = path.dirname(current);
-    if (parent === current) return null;
-    current = parent;
-  }
-}
+export { findNearestKiroGraphRoot } from './utils';

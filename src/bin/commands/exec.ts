@@ -12,6 +12,7 @@ import { execSync } from 'child_process';
 import { compress } from '../../compression/index';
 import { TokenTracker } from '../../compression/tracker';
 import { loadConfig } from '../../config';
+import { findNearestKiroGraphRoot } from '../../utils';
 import { dim, green, reset, violet } from '../ui';
 
 export function register(program: Command): void {
@@ -35,12 +36,13 @@ export function register(program: Command): void {
 
       const shellCommand = args.join(' ');
       const cwd = process.cwd();
+      const projectRoot = findNearestKiroGraphRoot(cwd, 'kirograph.db') ?? cwd;
       const timeout = (parseInt(opts.timeout || '60', 10) || 60) * 1000;
 
       // Read default level from config
       let defaultLevel: 'normal' | 'aggressive' | 'ultra' = 'normal';
       try {
-        const config = await loadConfig(cwd);
+        const config = await loadConfig(projectRoot);
         if (config.shellCompressionLevel && config.shellCompressionLevel !== 'off') {
           defaultLevel = config.shellCompressionLevel as 'normal' | 'aggressive' | 'ultra';
         }
@@ -73,7 +75,7 @@ export function register(program: Command): void {
       const result = compress(shellCommand, rawOutput, { level, preserveErrors: exitCode !== 0 });
 
       // Track savings
-      const tracker = new TokenTracker(cwd);
+      const tracker = new TokenTracker(projectRoot);
       tracker.record(shellCommand, result.originalTokens, result.compressedTokens, result.strategy);
 
       // Output

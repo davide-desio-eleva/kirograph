@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`kirograph_exec` and `kirograph exec` created a `.kirograph/` in the subfolder they ran in** ([#147](https://github.com/davide-desio-eleva/kirograph/issues/147)): with `cwd` in a subfolder, a default `config.json` and the savings log were written there, so the project's `shellCompressionLevel` was not used and `kirograph gain` at the root missed the call. The command still runs in `cwd`; config and savings now go to the nearest indexed project at or above it (`.kirograph/kirograph.db`), or to `cwd` when there is none.
+
 ## [1.6.6] - 2026-12-31: KiroGraph Wrapped
 
 ### Added

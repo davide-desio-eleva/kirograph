@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { execSync } from 'child_process';
-import KiroGraph from '../index';
+import KiroGraph, { findNearestKiroGraphRoot } from '../index';
 import { logError } from '../errors';
 import { compress } from '../compression/index';
 import { TokenTracker } from '../compression/tracker';
@@ -183,8 +183,9 @@ export class ToolHandler {
       const cmd = args.command as string;
       if (!cmd) return 'Error: command is required.';
 
-      const projectRoot = (args.projectPath as string) || (args.cwd as string) || process.cwd();
-      const execCwd = (args.cwd as string) || projectRoot;
+      const execCwd = (args.cwd as string) || (args.projectPath as string) || process.cwd();
+      // cwd may be a subfolder: config and savings belong to the project around it
+      const projectRoot = (args.projectPath as string) || findNearestKiroGraphRoot(execCwd, 'kirograph.db') || execCwd;
 
       // Read default level from config if not explicitly provided
       let defaultLevel: 'normal' | 'aggressive' | 'ultra' = 'normal';

@@ -497,7 +497,7 @@ export const tools: ToolDefinition[] = [
       type: 'object',
       properties: {
         command: { type: 'string', description: 'Shell command to execute' },
-        cwd: { type: 'string', description: 'Working directory' },
+        cwd: { type: 'string', description: 'Working directory; config and savings stay with the nearest indexed project above it' },
         level: {
           type: 'string',
           description: 'Compression level: "normal" (balanced), "aggressive" (more compact), "ultra" (maximum compression)',
