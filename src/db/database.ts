@@ -11,6 +11,7 @@ import type { RouteMountFact } from '../extraction/extractor';
 
 import { Database } from './sqlite';
 import { BusyRetryDatabase, dbLockTiming, liveDbWriters } from './db-lock';
+import { ftsMatchQuery } from '../memory/database';
 
 /** Languages whose references infra.ts resolves by exact qualified name. */
 const INFRA_LANGUAGES = "('hcl', 'yaml', 'json', 'bash')";
@@ -481,37 +482,30 @@ export class GraphDatabase {
 
   searchNodes(query: string, opts: SearchOptions = {}): Node[] {
     const { kinds, languages, limit = 20 } = opts;
-    // Sanitize for FTS5: strip special chars and append wildcard.
-    // Both the MATCH value and LIMIT are inlined (not bound via ?): the value is
-    // sanitized below to letters, digits and spaces, so inlining it is safe.
-    const safe = query
-      .replace(/\b(AND|OR|NOT)\b/g, ' ')       // FTS5 boolean operators
-      .replace(/['"*()?\-+^~:{}\\\.\/,]/g, ' ')  // FTS5 special chars (incl. / and ,)
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (!safe) return [];
-
-    const ftsQuery = safe + '*';
+    const ftsQuery = ftsMatchQuery(query);
+    if (!ftsQuery) return [];
     const safeLimit = Math.max(1, Math.floor(Number(limit)));
 
     const conditions: string[] = [];
-    const params: any[] = [];
+    const params: any[] = [ftsQuery];
 
     if (kinds && kinds.length > 0) {
-      conditions.push(`kind IN (${kinds.map(() => '?').join(',')})`);
+      conditions.push(`n.kind IN (${kinds.map(() => '?').join(',')})`);
       params.push(...kinds);
     }
     if (languages && languages.length > 0) {
-      conditions.push(`language IN (${languages.map(() => '?').join(',')})`);
+      conditions.push(`n.language IN (${languages.map(() => '?').join(',')})`);
       params.push(...languages);
     }
 
     const where = conditions.length > 0 ? `AND ${conditions.join(' AND ')}` : '';
 
     return this.db.all(
-      `SELECT * FROM nodes
-       WHERE id IN (SELECT rowid FROM nodes_fts WHERE nodes_fts MATCH '${ftsQuery}')
+      `SELECT n.* FROM nodes_fts f
+       CROSS JOIN nodes n ON n.rowid = f.rowid
+       WHERE nodes_fts MATCH ?
        ${where}
+       ORDER BY f.rank
        LIMIT ${safeLimit}`,
       params
     ).map(this.rowToNode);
