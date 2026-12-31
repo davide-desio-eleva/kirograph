@@ -249,3 +249,19 @@ export function safeJsonParse<T>(json: string, fallback: T): T {
   }
 }
 
+// ── Project root ──────────────────────────────────────────────────────────────
+
+/**
+ * Walk up directories to find the nearest .kirograph/ folder.
+ * With `file`, the folder must contain it. `kirograph.db` skips ~/.kirograph (caches, global hooks, no graph)
+ * and the folders that older `kirograph exec` versions created with only a config and savings.
+ */
+export function findNearestKiroGraphRoot(startPath: string, file = ''): string | null {
+  let current = path.resolve(startPath);
+  while (true) {
+    if (fs.existsSync(path.join(current, '.kirograph', file))) return current;
+    const parent = path.dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
