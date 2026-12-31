@@ -146,7 +146,22 @@ function filterGitDiff(raw: string, level: CompressorOptions['level']): FilterRe
   let afterChange = 0;
   let contextBuffer: string[] = [];
 
-  for (const line of lines) {
+  // Non-patch diff output (--stat, --shortstat, --numstat, --name-only,
+  // --name-status, ...) has no `diff --git` header and no hunks. Pass it
+  // through unchanged instead of dropping every line.
+  const firstDiff = lines.findIndex(l => l.startsWith('diff --git'));
+  if (firstDiff === -1) {
+    return { output: raw, strategy: 'git:diff' };
+  }
+
+  // Keep a leading stat block (for example `git diff --stat -p`) before
+  // the patch, while still compressing the patch hunks that follow it.
+  if (firstDiff > 0) {
+    const prefix = lines.slice(0, firstDiff);
+    if (prefix.some(l => l.trim())) result.push(...prefix);
+  }
+
+  for (const line of lines.slice(firstDiff)) {
     // Keep file headers
     if (line.startsWith('diff --git') || line.startsWith('---') || line.startsWith('+++')) {
       result.push(line);
@@ -188,7 +203,8 @@ function filterGitDiff(raw: string, level: CompressorOptions['level']): FilterRe
     }
   }
 
-  return { output: result.join('\n'), strategy: 'git:diff' };
+  const output = result.join('\n');
+  return { output: output.trim() ? output : raw, strategy: 'git:diff' };
 }
 
 function filterGitPush(raw: string): FilterResult {
