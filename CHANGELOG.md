@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.6.6] - 2026-12-31: KiroGraph Wrapped
+
 ### Added
 
 - **`kirograph wrapped`**: the year in review of a codebase, with commits, tokens saved, most popular symbol, oddest cross-module couple, dead code to leave behind, and a codebase personality. Git activity and tokens cover the year (`--year`); the graph figures describe the current index. `--json` for the raw numbers.
