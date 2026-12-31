@@ -175,3 +175,47 @@ describe('other paths that delete nodes', () => {
     expect(s.integrity).toBe('ok');
   });
 });
+
+describe('searchNodes', () => {
+  it('does not fail on punctuation, and finds the symbol it surrounds', () => {
+    writeFile('a.ts', 3);
+    for (const c of [';', '#', '<', '>', '|', '=', '!', '@', '&', '`', '[', ']', '$', '%']) {
+      const q = `${c}fn_a_ts_1${c}`;
+      expect(db.searchNodes(q).map(n => n.name), q).toContain('fn_a_ts_1');
+    }
+    expect(() => db.searchNodes('tenant detail; audit log')).not.toThrow();
+  });
+
+  it('matches the last word as a prefix', () => {
+    db.transaction(() => db.upsertNode({ ...node('a.ts', 0), id: 'function:a.ts:tenantDetail', name: 'tenantDetail' }));
+    expect(db.searchNodes('tenantDet').map(n => n.name)).toContain('tenantDetail');
+    expect(db.searchNodes('audit; tenantDet').map(n => n.name)).toEqual([]);
+  });
+
+  it('returns nothing for a query that has no word', () => {
+    writeFile('a.ts', 3);
+    expect(db.searchNodes('#<>|;= ')).toEqual([]);
+  });
+
+  it('puts the symbol named by the query before symbols that only mention it', () => {
+    db.transaction(() => {
+      for (let i = 0; i < 5; i++) {
+        db.upsertNode({ ...node('b.ts', i), name: `user${i}`, signature: `constructor(db: GraphDatabase)` });
+      }
+      db.upsertNode({ ...node('db.ts', 0), name: 'GraphDatabase', kind: 'class' });
+    });
+    expect(db.searchNodes('GraphDatabas', { limit: 1 }).map(n => n.name)).toEqual(['GraphDatabase']);
+  });
+
+  it('filters by kind and language', () => {
+    db.transaction(() => {
+      db.upsertNode({ ...node('a.ts', 0), name: 'tenantDetail', kind: 'function', language: 'typescript' });
+      db.upsertNode({ ...node('a.ts', 1), name: 'tenantDetails', kind: 'class', language: 'typescript' });
+      db.upsertNode({ ...node('a.py', 2), name: 'tenantDetailPy', kind: 'function', language: 'python' });
+    });
+    const names = (opts: object) => db.searchNodes('tenantDetail', opts).map(n => n.name).sort();
+    expect(names({ kinds: ['function'] })).toEqual(['tenantDetail', 'tenantDetailPy']);
+    expect(names({ languages: ['python'] })).toEqual(['tenantDetailPy']);
+    expect(names({ kinds: ['function'], languages: ['typescript'] })).toEqual(['tenantDetail']);
+  });
+});

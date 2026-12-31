@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Symbol and wiki search no longer fail on punctuation** ([#141](https://github.com/davide-desio-eleva/kirograph/issues/141)): `;`, `#`, `<`, `|`, `=`, `@`, `$` and other characters in a query gave `fts5: syntax error`, so `kirograph context "tenant detail; audit log"` stopped with an error, and so did wiki search and `kirograph wiki lint` on a page titled with one of them. The words are quoted and the query is bound as a parameter, as memory search already does.
+- **The full-text tier of symbol search returns its matches, best first** ([#142](https://github.com/davide-desio-eleva/kirograph/issues/142)): its query compared each node's `id` with the row number of the full-text index, so it matched nothing, and it had no `ORDER BY rank`. `kirograph context` got no symbols from it, and `kirograph_search` and the commands that look a symbol up (`callers`, `impact`, `path`, ...) went straight to matching names by substring. It now joins on the row number and orders by rank. Full-text matching works on word prefixes, so when it finds a match, a name that has the query only in the middle (`AppBanner` for `Banner`) is no longer among the results.
+
 ## [1.6.6] - 2026-12-31: KiroGraph Wrapped
 
 ### Added

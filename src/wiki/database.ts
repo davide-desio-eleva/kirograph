@@ -8,6 +8,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { WikiPage, ScoredWikiPage, WikiStats } from './types';
+import { ftsMatchQuery } from '../memory/database';
 
 export class WikiDatabase {
   private db: any;
@@ -89,23 +90,17 @@ export class WikiDatabase {
   }
 
   search(query: string, limit = 10): ScoredWikiPage[] {
-    const safe = query
-      .replace(/\b(AND|OR|NOT)\b/g, ' ')
-      .replace(/['"*()?\-+^~:{}\\\.\/,\[\]]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (!safe) return [];
-
-    const ftsQuery = safe + '*';
+    const ftsQuery = ftsMatchQuery(query);
+    if (!ftsQuery) return [];
     const safeLimit = Math.max(1, Math.floor(Number(limit)));
 
     const rows = this.db.all(
       `SELECT p.*, f.rank FROM wiki_fts f
        JOIN wiki_pages p ON p.rowid = f.rowid
-       WHERE wiki_fts MATCH '${ftsQuery}'
+       WHERE wiki_fts MATCH ?
        ORDER BY f.rank
        LIMIT ${safeLimit}`,
-      []
+      [ftsQuery]
     ) as any[];
 
     return rows.map(row => ({
