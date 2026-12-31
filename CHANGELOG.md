@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Non-patch `git diff` output was lost**: `--stat`, `--shortstat`, `--numstat`, `--name-only` and `--name-status` output is now kept instead of being compressed to an empty string, and a leading stat block in `git diff --stat -p` is kept before the compressed patch ([#150](https://github.com/davide-desio-eleva/kirograph/issues/150)).
+
 ## [1.6.6] - 2026-12-31: KiroGraph Wrapped
 
 ### Added
