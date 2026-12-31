@@ -87,6 +87,7 @@ const GROUPS: Group[] = [
       { name: 'god-class',         args: '[path]', desc: 'Classes ranked by member count (god-class risk)', opts: ['--limit <n>  Max results'] },
       { name: 'gini',              args: '[path]', desc: 'Gini inequality coefficient of a metric',         opts: ['--metric <m>  loc | fan-in | fan-out'] },
       { name: 'snapshot',          desc: 'Save/list/diff graph snapshots',                                  opts: ['save [label]', 'list', 'diff [label]  --format summary|full|json'] },
+      { name: 'wrapped',           args: '[path]', desc: 'Your codebase year in review',                    opts: ['--year <year>  Year to review', '--no-animation  Print at once', '--json  JSON output'] },
       { name: 'export',            desc: 'Interactive graph dashboard',                                     opts: ['build [path]  Generate HTML', 'start [path]  Generate and open'] },
     ],
     examples: [

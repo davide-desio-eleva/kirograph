@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`kirograph wrapped`**: the year in review of a codebase, with commits, tokens saved, most popular symbol, oddest cross-module couple, dead code to leave behind, and a codebase personality. Git activity and tokens cover the year (`--year`); the graph figures describe the current index. `--json` for the raw numbers.
+
 ## [1.6.5] - 2026-12-22: CISA KEV status, and reachability for Maven, Gradle, Kotlin and Scala
 
 ### Added

@@ -86,6 +86,31 @@ function boxed(text: string, width = 70): string {
   return [top, ...padded, bottom].join('\n');
 }
 
+/** The logo dressed up for New Year's Eve: fireworks above, champagne gradient on the letters. */
+export function renderNewYearLogo(year: number): string {
+  const paint = (color: number, text: string) => `\x1b[38;5;${color}m${text}${c.reset}`;
+  const sky: Array<Array<[number, string]>> = [
+    [[213, '       .  *  .'], [117, '                     .'], [220, '                   .   *   .']],
+    [[213, '      *  \\|/  *'], [117, '                  \\ | /'], [220, '                *  \\ | /  *']],
+    [[213, '     . -- o -- .'], [117, '               --- * ---'], [220, '             -- -- * -- --']],
+    [[213, '      *  /|\\  *'], [117, '                  / | \\'], [220, '                *  / | \\  *']],
+    [[213, '       .  *  .'], [117, '                     \''], [220, '                   \'   *   \'']],
+  ];
+  const gradient = [230, 229, 228, 221, 220, 214];
+  const letters: string[] = figlet.textSync('KIROGRAPH', { font: 'ANSI Shadow' })
+    .split('\n')
+    .filter((l: string) => l.trim());
+
+  return [
+    '',
+    ...sky.map(row => row.map(([color, text]) => paint(color, text)).join('')),
+    '',
+    ...letters.map((l, i) => paint(gradient[Math.min(i, gradient.length - 1)], l)),
+    '',
+    `${' '.repeat(22)}🥂 ${c.bold}${paint(220, `Happy New Year ${year}!`)} 🎉`,
+  ].join('\n');
+}
+
 export function printBanner(): void {
   // ASCII art title
   const art: string = figlet.textSync('KIROGRAPH', { font: 'ANSI Shadow' });

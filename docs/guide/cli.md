@@ -130,6 +130,9 @@ kirograph path --format json          # JSON output
 kirograph hotspots [path]             # Top 20 most-connected symbols
 kirograph hotspots --limit 10         # Limit results
 kirograph hotspots --format json      # JSON output
+kirograph wrapped [path]              # Your codebase year in review
+kirograph wrapped --year 2026         # Pick the year (default: this year, last year in January)
+kirograph wrapped --json              # JSON output
 ```
 
 ## Surprising Connections

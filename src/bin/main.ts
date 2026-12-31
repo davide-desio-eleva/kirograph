@@ -103,6 +103,7 @@ import { register as registerBranch } from './commands/branch';
 import { register as registerMonitor } from './commands/monitor';
 import { register as registerUpgrade } from './commands/upgrade';
 import { register as registerCost } from './commands/cost';
+import { register as registerWrapped } from './commands/wrapped';
 
 installCrashHandler();
 
@@ -217,6 +218,7 @@ registerBranch(program);
 registerMonitor(program);
 registerUpgrade(program);
 registerCost(program);
+registerWrapped(program);
 
 // Register the help command for `kirograph help`
 program
