@@ -123,7 +123,7 @@ List the indexed file structure with filtering and format options.
 |-----------|------|---------|-------------|
 | `filterPath` | string | - | Filter by directory prefix (e.g., `src/`) |
 | `pattern` | string | - | Filter by glob pattern (e.g., `**/*.ts`) |
-| `maxDepth` | number | - | Limit tree depth |
+| `maxDepth` | number | - | Limit tree depth, counted from `filterPath` when given |
 | `format` | string | `tree` | `tree`, `flat`, or `grouped` |
 | `includeMetadata` | boolean | true | Include language and symbol counts |
 | `projectPath` | string | cwd | Project root path |

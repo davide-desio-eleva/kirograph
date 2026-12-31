@@ -279,7 +279,9 @@ export default class KiroGraph {
       if (picomatch && !picomatch(f.path)) return false;
       return true;
     });
-    return buildFileTree(filtered, opts?.maxDepth);
+    const filterDepth = opts?.filterPath ? opts.filterPath.split('/').filter(Boolean).length : 0;
+    const maxDepth = opts?.maxDepth === undefined || opts.maxDepth <= 0 ? opts?.maxDepth : opts.maxDepth + filterDepth;
+    return buildFileTree(filtered, maxDepth);
   }
 
   getAffectedTests(changedFiles: string[], opts?: { depth?: number; testPattern?: string }): string[] {

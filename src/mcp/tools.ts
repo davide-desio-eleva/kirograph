@@ -139,7 +139,7 @@ export const tools: ToolDefinition[] = [
       properties: {
         filterPath: { type: 'string', description: 'Filter by directory path prefix (e.g., "src/")' },
         pattern: { type: 'string', description: 'Filter by glob pattern (e.g., "**/*.ts")' },
-        maxDepth: { type: 'number', description: 'Max directory depth to traverse' },
+        maxDepth: { type: 'number', description: 'Max directory depth to traverse, counted from filterPath when given' },
         format: {
           type: 'string',
           description: 'Output format: "tree" (default, visual tree), "flat" (one path per line), "grouped" (grouped by directory), "compact" (rtk-style summary with counts)',

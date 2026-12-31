@@ -52,7 +52,7 @@ export function register(program: Command): void {
     .option('--format <fmt>', 'Output format: tree, flat, grouped', 'tree')
     .option('--filter <path>', 'Filter by directory prefix')
     .option('--pattern <glob>', 'Filter by glob pattern')
-    .option('--max-depth <n>', 'Limit tree depth')
+    .option('--max-depth <n>', 'Limit tree depth, counted from --filter when given')
     .option('--no-metadata', 'Hide language/symbol counts')
     .option('--json', 'Output as JSON')
     .action(async (projectPath: string | undefined, opts: {
