@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`kirograph_files` with `filterPath` and `maxDepth` lists the files under the filter** ([#144](https://github.com/davide-desio-eleva/kirograph/issues/144)): the depth was counted from the project root, so the filter's own folders used it up, and `filterPath: "src/auth", maxDepth: 2` (the example in the steering file) returned no file. The depth is now counted from `filterPath`, in the MCP tool and in `kirograph files --filter --max-depth`. Without `filterPath` it is counted from the project root, as before.
+
 ## [1.6.6] - 2026-12-31: KiroGraph Wrapped
 
 ### Added
