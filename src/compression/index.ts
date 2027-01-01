@@ -102,7 +102,7 @@ export function compress(command: string, rawOutput: string, opts?: Partial<Comp
       output: result.output,
       originalTokens,
       compressedTokens,
-      savings: Math.round(((originalTokens - compressedTokens) / originalTokens) * 100),
+      savings: calcSavings(originalTokens, compressedTokens),
       strategy: result.strategy + ':error-preserved',
       commandFamily: filter.name,
     };
@@ -119,15 +119,12 @@ export function compress(command: string, rawOutput: string, opts?: Partial<Comp
   }
 
   const compressedTokens = estimateTokens(output);
-  const savings = originalTokens > 0
-    ? Math.round(((originalTokens - compressedTokens) / originalTokens) * 100)
-    : 0;
 
   return {
     output,
     originalTokens,
     compressedTokens,
-    savings: Math.max(0, savings), // Never negative
+    savings: calcSavings(originalTokens, compressedTokens),
     strategy: result.strategy,
     commandFamily: filter.name,
   };
@@ -148,11 +145,16 @@ export function detectCommandFamily(command: string): string {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+function calcSavings(originalTokens: number, compressedTokens: number): number {
+  if (originalTokens <= 0) return 0;
+  return Math.max(0, Math.round(((originalTokens - compressedTokens) / originalTokens) * 100));
+}
+
 /**
  * Heuristic: does this output look like a command failure?
  * If so, we want to preserve more detail.
  */
-function isErrorOutput(output: string, _command: string): boolean {
+function isErrorOutput(output: string, command: string): boolean {
   const errorIndicators = [
     /^error/im,
     /\bfailed\b/i,
@@ -167,9 +169,16 @@ function isErrorOutput(output: string, _command: string): boolean {
   ];
 
   // Only consider it an error if the indicators appear near the start or end
-  const head = output.slice(0, 500);
-  const tail = output.slice(-500);
-  const sample = head + tail;
+  const sample = output.length <= 1000 ? output : `${output.slice(0, 500)}\n${output.slice(-500)}`;
 
-  return errorIndicators.some(re => re.test(sample));
+  if (errorIndicators.some(re => re.test(sample))) return true;
+  if (/\b(?:tsc|typescript)\b/.test(command) && /\berror\s+TS\d+:/.test(sample)) return true;
+  if (
+    /\beslint\b/.test(command) &&
+    (/^\s+\d+:\d+\s+error\b/m.test(sample) ||
+      /[✖×]\s+\d+\s+problems?\s+\([1-9]\d*\s+errors?/i.test(sample))
+  ) {
+    return true;
+  }
+  return false;
 }
