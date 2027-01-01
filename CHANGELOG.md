@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`tsc` and `eslint` compression dropped line and column numbers**: error and warning locations (`line:col`) are now kept across `normal`, `aggressive` and `ultra` compression levels, and `tsc`/`eslint` error output triggers `:error-preserved` context retention ([#151](https://github.com/davide-desio-eleva/kirograph/issues/151)).
+
 ## [1.6.6] - 2026-12-31: KiroGraph Wrapped
 
 ### Added

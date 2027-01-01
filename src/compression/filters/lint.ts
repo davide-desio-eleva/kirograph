@@ -28,7 +28,7 @@ export const lintFilter: CommandFilter = {
 };
 
 function filterTsc(raw: string, level: CompressorOptions['level']): FilterResult {
-  const lines = raw.split('\n').filter(l => l.trim());
+  const lines = raw.split(/\r?\n/).filter(l => l.trim());
 
   if (lines.length === 0 || raw.includes('0 errors')) {
     return { output: 'ok (no errors)', strategy: 'tsc:clean' };
@@ -36,20 +36,22 @@ function filterTsc(raw: string, level: CompressorOptions['level']): FilterResult
 
   // Group errors by file
   const errorsByFile = new Map<string, string[]>();
+  const recordTscError = (file: string, lineNum: string, col: string, code: string, msg: string): void => {
+    if (!errorsByFile.has(file)) errorsByFile.set(file, []);
+    errorsByFile.get(file)!.push(`${lineNum}:${col} ${code}: ${msg}`);
+  };
   for (const line of lines) {
     const match = line.match(/^(.+?)\((\d+),(\d+)\):\s+error\s+(TS\d+):\s+(.+)/);
     if (match) {
-      const [, file, , , code, msg] = match;
-      if (!errorsByFile.has(file)) errorsByFile.set(file, []);
-      errorsByFile.get(file)!.push(`${code}: ${msg}`);
+      const [, file, lineNum, col, code, msg] = match;
+      recordTscError(file, lineNum, col, code, msg);
       continue;
     }
     // Alternative format: file:line:col - error TSxxxx: msg
     const altMatch = line.match(/^(.+?):(\d+):(\d+)\s+-\s+error\s+(TS\d+):\s+(.+)/);
     if (altMatch) {
-      const [, file, , , code, msg] = altMatch;
-      if (!errorsByFile.has(file)) errorsByFile.set(file, []);
-      errorsByFile.get(file)!.push(`${code}: ${msg}`);
+      const [, file, lineNum, col, code, msg] = altMatch;
+      recordTscError(file, lineNum, col, code, msg);
     }
   }
 
@@ -61,7 +63,10 @@ function filterTsc(raw: string, level: CompressorOptions['level']): FilterResult
 
   if (level === 'ultra') {
     const summary = [...errorsByFile.entries()]
-      .map(([f, errs]) => `${f}: ${errs.length} errors`)
+      .map(([f, errs]) => {
+        const locs = errs.slice(0, 5).map(e => e.split(' ', 1)[0]);
+        return `${f}: ${errs.length} errors (${locs.join(', ')}${errs.length > 5 ? `, …+${errs.length - 5}` : ''})`;
+      })
       .join('\n');
     return { output: `${totalErrors} errors in ${errorsByFile.size} files\n${summary}`, strategy: 'tsc:ultra' };
   }
@@ -89,7 +94,7 @@ function filterTsc(raw: string, level: CompressorOptions['level']): FilterResult
 }
 
 function filterEslint(raw: string, level: CompressorOptions['level']): FilterResult {
-  const lines = raw.split('\n');
+  const lines = raw.split(/\r?\n/);
 
   // Check for clean output
   if (lines.every(l => !l.trim() || l.includes('0 problems'))) {
@@ -98,29 +103,48 @@ function filterEslint(raw: string, level: CompressorOptions['level']): FilterRes
 
   // Group by rule
   const ruleCount = new Map<string, number>();
-  const errorsByFile = new Map<string, string[]>();
+  const entriesByFile = new Map<string, Array<{ line: string; severity: 'error' | 'warning' }>>();
+  const errorLocations: string[] = [];
+  const warningLocations: string[] = [];
   let currentFile = '';
 
   for (const line of lines) {
-    // File path line (starts with / or ./)
-    if (line.match(/^[/.]/)) {
-      currentFile = line.trim();
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (/^[✖×]\s+\d+\s+problems?\b/.test(trimmed)) {
+      currentFile = '';
+      continue;
+    }
+    // Unindented file path line (/abs/path, ./rel/path, C:\win\path, \\server\share\f, src/a.ts, index.js)
+    const looksLikePath =
+      !/^\s/.test(line) &&
+      (/^[/.\\]|^[A-Za-z]:[\\/]/.test(trimmed) ||
+        (!trimmed.includes(':') && (/[\\/]/.test(trimmed) || /^[^\s:]+\.[A-Za-z0-9]{1,10}$/.test(trimmed))));
+    if (looksLikePath) {
+      currentFile = trimmed;
       continue;
     }
 
     // Error line: "  line:col  error/warning  message  rule-name"
     const match = line.match(/^\s+(\d+):(\d+)\s+(error|warning)\s+(.+?)\s{2,}(\S+)\s*$/);
     if (match) {
-      const [, , , , msg, rule] = match;
+      const [, lineNum, col, severity, msg, rule] = match;
       ruleCount.set(rule, (ruleCount.get(rule) || 0) + 1);
+      const loc = currentFile ? `${currentFile}:${lineNum}:${col}` : `${lineNum}:${col}`;
+      if (severity === 'error') errorLocations.push(loc);
+      else warningLocations.push(loc);
       if (currentFile) {
-        if (!errorsByFile.has(currentFile)) errorsByFile.set(currentFile, []);
-        errorsByFile.get(currentFile)!.push(`${rule}: ${msg}`);
+        if (!entriesByFile.has(currentFile)) entriesByFile.set(currentFile, []);
+        entriesByFile.get(currentFile)!.push({
+          line: `${lineNum}:${col} ${rule}: ${msg}`,
+          severity: severity as 'error' | 'warning',
+        });
       }
     }
   }
 
   const totalProblems = [...ruleCount.values()].reduce((s, c) => s + c, 0);
+  const locations = [...errorLocations, ...warningLocations];
 
   if (level === 'ultra') {
     const topRules = [...ruleCount.entries()]
@@ -128,7 +152,10 @@ function filterEslint(raw: string, level: CompressorOptions['level']): FilterRes
       .slice(0, 5)
       .map(([rule, count]) => `${rule}: ${count}`)
       .join(', ');
-    return { output: `${totalProblems} problems: ${topRules}`, strategy: 'eslint:ultra' };
+    const locSuffix = locations.length > 0
+      ? ` (${locations.slice(0, 3).join(', ')}${locations.length > 3 ? `, …+${locations.length - 3}` : ''})`
+      : '';
+    return { output: `${totalProblems} problems: ${topRules}${locSuffix}`, strategy: 'eslint:ultra' };
   }
 
   if (level === 'aggressive') {
@@ -136,20 +163,27 @@ function filterEslint(raw: string, level: CompressorOptions['level']): FilterRes
       .sort((a, b) => b[1] - a[1])
       .map(([rule, count]) => `  ${rule}: ${count}`)
       .join('\n');
-    return { output: `${totalProblems} problems in ${errorsByFile.size} files:\n${byRule}`, strategy: 'eslint:byrule' };
+    const locSection = locations.length > 0
+      ? `\nLocations:\n${locations.slice(0, 5).map(l => `  ${l}`).join('\n')}${locations.length > 5 ? `\n  …+${locations.length - 5} more` : ''}`
+      : '';
+    return { output: `${totalProblems} problems in ${entriesByFile.size} files:\n${byRule}${locSection}`, strategy: 'eslint:byrule' };
   }
 
-  // Normal: show by file, limited
-  const parts: string[] = [`${totalProblems} problems in ${errorsByFile.size} files:\n`];
+  // Normal: show by file, limited (surface errors if the leading entries are all warnings)
+  const parts: string[] = [`${totalProblems} problems in ${entriesByFile.size} files:\n`];
   let shown = 0;
-  for (const [file, errors] of errorsByFile) {
+  for (const [file, entries] of entriesByFile) {
     if (shown >= 10) break;
-    parts.push(`${file} (${errors.length}):`);
-    for (const err of errors.slice(0, 3)) parts.push(`  ${err}`);
-    if (errors.length > 3) parts.push(`  …+${errors.length - 3} more`);
+    parts.push(`${file} (${entries.length}):`);
+    const ordered =
+      entries.slice(0, 3).some(e => e.severity === 'error') || !entries.some(e => e.severity === 'error')
+        ? entries
+        : [...entries.filter(e => e.severity === 'error'), ...entries.filter(e => e.severity !== 'error')];
+    for (const err of ordered.slice(0, 3)) parts.push(`  ${err.line}`);
+    if (entries.length > 3) parts.push(`  …+${entries.length - 3} more`);
     shown++;
   }
-  if (errorsByFile.size > 10) parts.push(`\n…+${errorsByFile.size - 10} more files`);
+  if (entriesByFile.size > 10) parts.push(`\n…+${entriesByFile.size - 10} more files`);
 
   return { output: parts.join('\n'), strategy: 'eslint:grouped' };
 }
